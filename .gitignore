@@ -1,0 +1,51 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# Go build cache
+*.test
+*.out
+go.work
+
+# Dependency directories
+vendor/
+
+# Uploads and temp files
+uploads/
+temp/
+*.tmp
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Frontend
+node_modules/
+.vite/
+.cache/
+dist-ssr/
+
+# Database
+*.db
+*.sqlite
