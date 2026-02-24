@@ -49,3 +49,9 @@ dist-ssr/
 # Database
 *.db
 *.sqlite
+
+# Backend runtime data
+data/
+backend/.env
+backend/echoscribe
+backend/echoscribe.exe
