@@ -44,7 +44,7 @@ development_status:
   epic-1: in-progress
   1-1-frontend-scaffold: review
   1-2-backend-init: review
-  1-3-integration-verify: backlog
+  1-3-integration-verify: review
   epic-1-retrospective: optional
 
   # Epic 2: MP3 上传与任务状态管理
