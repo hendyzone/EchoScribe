@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"echoscribe/backend/internal/model"
 	"echoscribe/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -28,7 +29,6 @@ func (h *TaskHandler) CreateTask(c *gin.Context) {
 		return
 	}
 
-	// Validate file type — accept .mp3 extension or audio/mpeg content-type
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
 	ct := fileHeader.Header.Get("Content-Type")
 	if ext != ".mp3" && ct != "audio/mpeg" {
@@ -72,4 +72,66 @@ func (h *TaskHandler) GetTask(c *gin.Context) {
 			"createdAt": task.CreatedAt,
 		},
 	})
+}
+
+// GetSubtitles handles GET /api/tasks/:taskId/subtitles.
+func (h *TaskHandler) GetSubtitles(c *gin.Context) {
+	taskID := c.Param("taskId")
+	task, err := h.taskSvc.GetTask(taskID)
+	if err != nil {
+		respondError(c, http.StatusNotFound, "TASK_NOT_FOUND", "任务不存在", false)
+		return
+	}
+	if task.Status != model.StatusTranscribed && task.Status != model.StatusGenerating &&
+		task.Status != model.StatusCompleted {
+		respondError(c, http.StatusBadRequest, "NOT_TRANSCRIBED", "任务尚未转录完成", false)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"data": gin.H{
+			"speakers":  task.Speakers,
+			"subtitles": task.Subtitles,
+		},
+	})
+}
+
+// UpdateSpeakers handles PUT /api/tasks/:taskId/speakers.
+func (h *TaskHandler) UpdateSpeakers(c *gin.Context) {
+	taskID := c.Param("taskId")
+	task, err := h.taskSvc.GetTask(taskID)
+	if err != nil {
+		respondError(c, http.StatusNotFound, "TASK_NOT_FOUND", "任务不存在", false)
+		return
+	}
+	var body struct {
+		Speakers []model.Speaker `json:"speakers"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		respondError(c, http.StatusBadRequest, "INVALID_REQUEST", "请求格式错误", false)
+		return
+	}
+	task.Speakers = body.Speakers
+	if err := h.taskSvc.UpdateTask(task); err != nil {
+		respondError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "更新失败", false)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"speakers": task.Speakers}})
+}
+
+// GenerateVideo handles POST /api/tasks/:taskId/generate.
+// Full implementation in Story 5.1.
+func (h *TaskHandler) GenerateVideo(c *gin.Context) {
+	respondError(c, http.StatusNotImplemented, "NOT_IMPLEMENTED", "视频生成功能即将上线", false)
+}
+
+// RetryTask handles POST /api/tasks/:taskId/retry.
+// Full implementation in Story 6.2.
+func (h *TaskHandler) RetryTask(c *gin.Context) {
+	respondError(c, http.StatusNotImplemented, "NOT_IMPLEMENTED", "重试功能即将上线", false)
+}
+
+// DownloadVideo handles GET /api/tasks/:taskId/download.
+// Full implementation in Story 5.2.
+func (h *TaskHandler) DownloadVideo(c *gin.Context) {
+	respondError(c, http.StatusNotImplemented, "NOT_IMPLEMENTED", "下载功能即将上线", false)
 }

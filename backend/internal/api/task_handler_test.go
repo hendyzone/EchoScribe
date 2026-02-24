@@ -130,3 +130,64 @@ func TestGetTask_Success(t *testing.T) {
 		t.Errorf("expected taskId %s, got %v", taskID, getResp["data"]["taskId"])
 	}
 }
+
+func TestGetSubtitles_NotTranscribed(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	// Create a task (status=processing)
+	body, ct := multipartMP3(t, []byte("fake-mp3"), "audio.mp3")
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", body)
+	req.Header.Set("Content-Type", ct)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	var createResp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &createResp)
+	taskID := createResp["data"]["taskId"].(string)
+
+	// Request subtitles before transcription
+	req2, _ := http.NewRequest(http.MethodGet, "/api/tasks/"+taskID+"/subtitles", nil)
+	w2 := httptest.NewRecorder()
+	router.ServeHTTP(w2, req2)
+
+	if w2.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d: %s", w2.Code, w2.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w2.Body.Bytes(), &resp)
+	if resp["error"]["code"] != "NOT_TRANSCRIBED" {
+		t.Errorf("expected NOT_TRANSCRIBED, got %v", resp["error"]["code"])
+	}
+}
+
+func TestUpdateSpeakers_Success(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	// Create a task
+	body, ct := multipartMP3(t, []byte("fake-mp3"), "audio.mp3")
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", body)
+	req.Header.Set("Content-Type", ct)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	var createResp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &createResp)
+	taskID := createResp["data"]["taskId"].(string)
+
+	// Update speakers
+	payload := `{"speakers":[{"id":"sp1","name":"Alice"},{"id":"sp2","name":"Bob"}]}`
+	req2, _ := http.NewRequest(http.MethodPut, "/api/tasks/"+taskID+"/speakers", bytes.NewBufferString(payload))
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	router.ServeHTTP(w2, req2)
+
+	if w2.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w2.Code, w2.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w2.Body.Bytes(), &resp)
+	speakers, ok := resp["data"]["speakers"].([]interface{})
+	if !ok || len(speakers) != 2 {
+		t.Errorf("expected 2 speakers in response, got %v", resp["data"]["speakers"])
+	}
+}

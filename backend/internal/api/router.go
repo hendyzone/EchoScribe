@@ -31,6 +31,11 @@ func SetupRouter(logger *zap.Logger, taskSvc *service.TaskService) *gin.Engine {
 		tasks := api.Group("/tasks")
 		tasks.POST("", taskHandler.CreateTask)
 		tasks.GET("/:taskId", taskHandler.GetTask)
+		tasks.GET("/:taskId/subtitles", taskHandler.GetSubtitles)
+		tasks.PUT("/:taskId/speakers", taskHandler.UpdateSpeakers)
+		tasks.POST("/:taskId/generate", taskHandler.GenerateVideo)
+		tasks.POST("/:taskId/retry", taskHandler.RetryTask)
+		tasks.GET("/:taskId/download", taskHandler.DownloadVideo)
 	}
 
 	return r
