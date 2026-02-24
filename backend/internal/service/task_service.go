@@ -17,9 +17,10 @@ import (
 
 // TaskService handles task lifecycle business logic.
 type TaskService struct {
-	store          *storage.TaskStore
-	logger         *zap.Logger
+	store            *storage.TaskStore
+	logger           *zap.Logger
 	transcriptionSvc *TranscriptionService // set after construction to avoid circular dep
+	videoSvc         *VideoService         // set after construction to avoid circular dep
 }
 
 // NewTaskService creates a TaskService.
@@ -30,6 +31,11 @@ func NewTaskService(store *storage.TaskStore, logger *zap.Logger) *TaskService {
 // SetTranscriptionService wires the transcription service after construction.
 func (s *TaskService) SetTranscriptionService(ts *TranscriptionService) {
 	s.transcriptionSvc = ts
+}
+
+// SetVideoService wires the video service after construction.
+func (s *TaskService) SetVideoService(vs *VideoService) {
+	s.videoSvc = vs
 }
 
 // CreateTask saves the uploaded file, creates task.json, and starts async processing.
@@ -82,5 +88,28 @@ func (s *TaskService) processAsync(taskID string) {
 		s.transcriptionSvc.Process(taskID)
 	} else {
 		s.logger.Info("async processing started (stub — no transcription service configured)", zap.String("taskId", taskID))
+	}
+}
+
+// StartGeneration sets task status to generating and starts async video synthesis.
+func (s *TaskService) StartGeneration(taskID string) error {
+	task, err := s.store.GetByID(taskID)
+	if err != nil {
+		return fmt.Errorf("get task: %w", err)
+	}
+	task.Status = model.StatusGenerating
+	if err := s.store.Save(task); err != nil {
+		return fmt.Errorf("save task: %w", err)
+	}
+	go s.generateAsync(taskID)
+	return nil
+}
+
+// generateAsync calls the video service asynchronously.
+func (s *TaskService) generateAsync(taskID string) {
+	if s.videoSvc != nil {
+		s.videoSvc.Generate(taskID)
+	} else {
+		s.logger.Info("video generation started (stub — no video service configured)", zap.String("taskId", taskID))
 	}
 }

@@ -131,9 +131,23 @@ func (h *TaskHandler) ServeAudio(c *gin.Context) {
 }
 
 // GenerateVideo handles POST /api/tasks/:taskId/generate.
-// Full implementation in Story 5.1.
+// Sets task status to generating and starts async video synthesis.
 func (h *TaskHandler) GenerateVideo(c *gin.Context) {
-	respondError(c, http.StatusNotImplemented, "NOT_IMPLEMENTED", "视频生成功能即将上线", false)
+	taskID := c.Param("taskId")
+	task, err := h.taskSvc.GetTask(taskID)
+	if err != nil {
+		respondError(c, http.StatusNotFound, "TASK_NOT_FOUND", "任务不存在", false)
+		return
+	}
+	if task.Status != model.StatusTranscribed {
+		respondError(c, http.StatusBadRequest, "INVALID_STATE", "任务尚未转录完成，无法生成视频", false)
+		return
+	}
+	if err := h.taskSvc.StartGeneration(taskID); err != nil {
+		respondError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "启动视频生成失败: "+err.Error(), false)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"status": model.StatusGenerating}})
 }
 
 // RetryTask handles POST /api/tasks/:taskId/retry.

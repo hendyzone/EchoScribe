@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"echoscribe/backend/internal/model"
 	"echoscribe/backend/internal/service"
 	"echoscribe/backend/internal/storage"
 
@@ -18,12 +20,18 @@ import (
 
 func setupRouterWithService(t *testing.T) *gin.Engine {
 	t.Helper()
+	router, _, _ := setupRouterWithStore(t)
+	return router
+}
+
+func setupRouterWithStore(t *testing.T) (*gin.Engine, *storage.TaskStore, *service.TaskService) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	logger, _ := zap.NewDevelopment()
 	dir := t.TempDir()
 	store, _ := storage.New(filepath.Join(dir, "uploads"), filepath.Join(dir, "outputs"))
 	taskSvc := service.NewTaskService(store, logger)
-	return SetupRouter(logger, taskSvc)
+	return SetupRouter(logger, taskSvc), store, taskSvc
 }
 
 func multipartMP3(t *testing.T, content []byte, filename string) (*bytes.Buffer, string) {
@@ -189,5 +197,63 @@ func TestUpdateSpeakers_Success(t *testing.T) {
 	speakers, ok := resp["data"]["speakers"].([]interface{})
 	if !ok || len(speakers) != 2 {
 		t.Errorf("expected 2 speakers in response, got %v", resp["data"]["speakers"])
+	}
+}
+
+func TestGenerateVideo_NotTranscribed(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	// Create a task (status=processing)
+	body, ct := multipartMP3(t, []byte("fake-mp3"), "audio.mp3")
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", body)
+	req.Header.Set("Content-Type", ct)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	var createResp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &createResp)
+	taskID := createResp["data"]["taskId"].(string)
+
+	// POST generate — should fail because status is 'processing'
+	req2, _ := http.NewRequest(http.MethodPost, "/api/tasks/"+taskID+"/generate", nil)
+	w2 := httptest.NewRecorder()
+	router.ServeHTTP(w2, req2)
+
+	if w2.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d: %s", w2.Code, w2.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w2.Body.Bytes(), &resp)
+	if resp["error"]["code"] != "INVALID_STATE" {
+		t.Errorf("expected INVALID_STATE, got %v", resp["error"]["code"])
+	}
+}
+
+func TestGenerateVideo_Success(t *testing.T) {
+	router, store, _ := setupRouterWithStore(t)
+
+	// Directly insert a task with transcribed status
+	task := &model.Task{
+		TaskID:    "test-generate-task",
+		Status:    model.StatusTranscribed,
+		Speakers:  []model.Speaker{},
+		Subtitles: []model.Subtitle{},
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := store.Save(task); err != nil {
+		t.Fatalf("failed to save task: %v", err)
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks/test-generate-task/generate", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["data"]["status"] != "generating" {
+		t.Errorf("expected status=generating, got %v", resp["data"]["status"])
 	}
 }

@@ -1,15 +1,22 @@
 <script setup>
-import { ref, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, watch, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AudioPlayer from '../components/AudioPlayer.vue'
 import SubtitleList from '../components/SubtitleList.vue'
+import SpeakerEditor from '../components/SpeakerEditor.vue'
 import { useSubtitleStore } from '../stores/subtitle.js'
+import { useTaskStore } from '../stores/task.js'
+import { generateVideo } from '../api/tasks.js'
 
 const route = useRoute()
+const router = useRouter()
 const taskId = route.params.taskId
 
 const subtitleStore = useSubtitleStore()
+const taskStore = useTaskStore()
 const audioPlayerRef = ref(null)
+const isGenerating = ref(false)
+const generateError = ref(null)
 
 onMounted(() => {
   subtitleStore.loadSubtitles(taskId)
@@ -18,6 +25,30 @@ onMounted(() => {
 function handleSeek(seconds) {
   audioPlayerRef.value?.seek(seconds)
 }
+
+async function triggerGenerate() {
+  if (isGenerating.value) return
+  isGenerating.value = true
+  generateError.value = null
+  try {
+    await generateVideo(taskId)
+    // Restart polling to track generating → completed/failed
+    taskStore.startPolling(taskId)
+  } catch (err) {
+    generateError.value = err.message || '视频生成请求失败，请重试'
+    isGenerating.value = false
+  }
+}
+
+// Navigate to download page when generation completes
+watch(
+  () => taskStore.status,
+  (newStatus) => {
+    if (newStatus === 'completed' && taskStore.taskId === taskId) {
+      router.push(`/download/${taskId}`)
+    }
+  },
+)
 </script>
 
 <template>
@@ -26,29 +57,60 @@ function handleSeek(seconds) {
       <h1 class="text-2xl font-bold text-gray-800 mb-6">字幕校对</h1>
 
       <!-- Loading -->
-      <div v-if="subtitleStore.isLoading" class="text-center py-12 text-gray-400">
-        加载字幕数据中…
-      </div>
+      <div v-if="subtitleStore.isLoading" class="text-center py-12 text-gray-400">加载字幕数据中…</div>
 
-      <!-- Error -->
+      <!-- Error loading -->
       <div v-else-if="subtitleStore.error" class="text-center py-12 text-red-500">
         加载失败：{{ subtitleStore.error.message || '未知错误' }}
       </div>
 
+      <!-- Generating overlay -->
+      <div v-else-if="isGenerating && taskStore.status === 'generating'" class="text-center py-12 text-purple-600">
+        <div class="text-5xl mb-4">🎬</div>
+        <p class="text-lg font-medium">正在合成视频，请稍候…</p>
+        <p class="text-sm text-gray-400 mt-2">每 4 秒自动刷新状态</p>
+      </div>
+
       <!-- Main layout -->
       <div v-else class="flex gap-6">
-        <!-- Left: Audio player (sticky) -->
-        <div class="w-80 flex-shrink-0">
-          <div class="bg-white rounded-xl shadow-sm p-4 sticky top-6">
-            <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">
-              音频播放器
-            </h2>
+        <!-- Left panel: AudioPlayer + SpeakerEditor + Generate buttons -->
+        <div class="w-80 flex-shrink-0 space-y-4">
+          <!-- Audio player -->
+          <div class="bg-white rounded-xl shadow-sm p-4">
+            <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">音频播放器</h2>
             <AudioPlayer ref="audioPlayerRef" :taskId="taskId" />
-            <p class="text-xs text-gray-400 mt-3">点击台词条目可跳转到对应时间点</p>
+            <p class="text-xs text-gray-400 mt-2">点击台词可跳转到对应时间点</p>
+          </div>
+
+          <!-- Speaker editor -->
+          <div class="bg-white rounded-xl shadow-sm p-4">
+            <SpeakerEditor :taskId="taskId" />
+          </div>
+
+          <!-- Generate actions -->
+          <div class="bg-white rounded-xl shadow-sm p-4 space-y-3">
+            <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide">生成视频</h2>
+            <div v-if="generateError" class="text-sm text-red-600 bg-red-50 rounded p-2">
+              {{ generateError }}
+            </div>
+            <button
+              class="w-full bg-blue-600 text-white rounded-lg py-2.5 font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              :disabled="isGenerating"
+              @click="triggerGenerate"
+            >
+              {{ isGenerating ? '生成中…' : '✅ 确认校对，生成视频' }}
+            </button>
+            <button
+              class="w-full bg-gray-100 text-gray-600 rounded-lg py-2.5 text-sm hover:bg-gray-200 disabled:opacity-50 transition-colors"
+              :disabled="isGenerating"
+              @click="triggerGenerate"
+            >
+              ⏭ 跳过校对，直接生成
+            </button>
           </div>
         </div>
 
-        <!-- Right: Subtitle list -->
+        <!-- Right panel: Subtitle list -->
         <div class="flex-1 min-w-0">
           <div class="bg-white rounded-xl shadow-sm p-4">
             <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">
