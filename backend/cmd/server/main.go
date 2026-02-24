@@ -8,6 +8,7 @@ import (
 	"echoscribe/backend/internal/api"
 	"echoscribe/backend/internal/service"
 	"echoscribe/backend/internal/storage"
+	"echoscribe/backend/pkg/openrouter"
 
 	"go.uber.org/zap"
 )
@@ -30,6 +31,16 @@ func main() {
 	}
 
 	taskSvc := service.NewTaskService(store, logger)
+
+	// Wire transcription service (only if API key is configured)
+	if cfg.OpenRouterAPIKey != "" {
+		orClient := openrouter.New(cfg.OpenRouterAPIKey, cfg.APITimeoutSeconds)
+		transcriptionSvc := service.NewTranscriptionService(orClient, taskSvc, cfg.UploadDir, logger)
+		taskSvc.SetTranscriptionService(transcriptionSvc)
+	} else {
+		logger.Warn("OPENROUTER_API_KEY 未配置，转录功能不可用")
+	}
+
 	router := api.SetupRouter(logger, taskSvc)
 
 	addr := fmt.Sprintf(":%s", cfg.ServerPort)

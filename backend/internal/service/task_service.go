@@ -17,13 +17,19 @@ import (
 
 // TaskService handles task lifecycle business logic.
 type TaskService struct {
-	store  *storage.TaskStore
-	logger *zap.Logger
+	store          *storage.TaskStore
+	logger         *zap.Logger
+	transcriptionSvc *TranscriptionService // set after construction to avoid circular dep
 }
 
 // NewTaskService creates a TaskService.
 func NewTaskService(store *storage.TaskStore, logger *zap.Logger) *TaskService {
 	return &TaskService{store: store, logger: logger}
+}
+
+// SetTranscriptionService wires the transcription service after construction.
+func (s *TaskService) SetTranscriptionService(ts *TranscriptionService) {
+	s.transcriptionSvc = ts
 }
 
 // CreateTask saves the uploaded file, creates task.json, and starts async processing.
@@ -70,9 +76,11 @@ func (s *TaskService) UpdateTask(task *model.Task) error {
 	return s.store.Save(task)
 }
 
-// processAsync is a stub for the async transcription goroutine.
-// Story 3.2 replaces this with real transcription logic.
+// processAsync calls the transcription service asynchronously.
 func (s *TaskService) processAsync(taskID string) {
-	s.logger.Info("async processing started (stub)", zap.String("taskId", taskID))
-	// Transcription service will be wired here in Story 3.2
+	if s.transcriptionSvc != nil {
+		s.transcriptionSvc.Process(taskID)
+	} else {
+		s.logger.Info("async processing started (stub — no transcription service configured)", zap.String("taskId", taskID))
+	}
 }
