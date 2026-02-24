@@ -118,6 +118,18 @@ func (h *TaskHandler) UpdateSpeakers(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"speakers": task.Speakers}})
 }
 
+// ServeAudio handles GET /api/tasks/:taskId/audio.
+// Streams the original MP3 audio file back to the client.
+func (h *TaskHandler) ServeAudio(c *gin.Context) {
+	taskID := c.Param("taskId")
+	task, err := h.taskSvc.GetTask(taskID)
+	if err != nil {
+		respondError(c, http.StatusNotFound, "TASK_NOT_FOUND", "任务不存在", false)
+		return
+	}
+	c.File(task.OriginalFile)
+}
+
 // GenerateVideo handles POST /api/tasks/:taskId/generate.
 // Full implementation in Story 5.1.
 func (h *TaskHandler) GenerateVideo(c *gin.Context) {
