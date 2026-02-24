@@ -3,11 +3,13 @@ package main
 import (
 	"fmt"
 	"log"
+	"path/filepath"
 
 	"echoscribe/backend/configs"
 	"echoscribe/backend/internal/api"
 	"echoscribe/backend/internal/service"
 	"echoscribe/backend/internal/storage"
+	"echoscribe/backend/pkg/audio"
 	"echoscribe/backend/pkg/openrouter"
 
 	"go.uber.org/zap"
@@ -40,6 +42,12 @@ func main() {
 	} else {
 		logger.Warn("OPENROUTER_API_KEY 未配置，转录功能不可用")
 	}
+
+	// Wire video synthesis service
+	backgroundPath := filepath.Join(".", "assets", "background.jpg")
+	synth := audio.New(cfg.FFmpegPath, backgroundPath)
+	videoSvc := service.NewVideoService(taskSvc, synth, cfg.UploadDir, cfg.OutputDir, logger)
+	taskSvc.SetVideoService(videoSvc)
 
 	router := api.SetupRouter(logger, taskSvc)
 

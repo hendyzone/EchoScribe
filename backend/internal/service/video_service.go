@@ -1,35 +1,130 @@
 package service
 
 import (
-	"go.uber.org/zap"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
-	"echoscribe/backend/internal/storage"
+	"echoscribe/backend/internal/model"
+	"echoscribe/backend/pkg/audio"
+
+	"go.uber.org/zap"
 )
 
-// VideoService handles async video generation.
-// Full implementation in Story 5.1 (ffmpeg synthesis).
+// VideoService handles async video generation using ffmpeg.
 type VideoService struct {
-	store     *storage.TaskStore
-	taskSvc   *TaskService
-	uploadDir string
-	outputDir string
-	logger    *zap.Logger
+	taskSvc     *TaskService
+	synthesizer *audio.VideoSynthesizer
+	uploadDir   string
+	outputDir   string
+	logger      *zap.Logger
 }
 
 // NewVideoService creates a VideoService.
-func NewVideoService(store *storage.TaskStore, taskSvc *TaskService, uploadDir, outputDir string, logger *zap.Logger) *VideoService {
+func NewVideoService(
+	taskSvc *TaskService,
+	synthesizer *audio.VideoSynthesizer,
+	uploadDir, outputDir string,
+	logger *zap.Logger,
+) *VideoService {
 	return &VideoService{
-		store:     store,
-		taskSvc:   taskSvc,
-		uploadDir: uploadDir,
-		outputDir: outputDir,
-		logger:    logger,
+		taskSvc:     taskSvc,
+		synthesizer: synthesizer,
+		uploadDir:   uploadDir,
+		outputDir:   outputDir,
+		logger:      logger,
 	}
 }
 
-// Generate runs video synthesis for a task asynchronously.
-// Full implementation added in Story 5.1.
+// Generate synthesizes a video for the given task asynchronously.
+// Reads subtitles from the task, writes a temporary SRT file, calls ffmpeg,
+// and updates task.json to completed or failed.
 func (s *VideoService) Generate(taskID string) {
-	s.logger.Info("video generation stub — Story 5.1 will implement ffmpeg synthesis",
-		zap.String("taskId", taskID))
+	s.logger.Info("video generation started", zap.String("taskId", taskID))
+
+	task, err := s.taskSvc.GetTask(taskID)
+	if err != nil {
+		s.logger.Error("video generation: task not found", zap.String("taskId", taskID), zap.Error(err))
+		return
+	}
+
+	// Build speaker name map: id → display name
+	speakersMap := make(map[string]string)
+	for _, sp := range task.Speakers {
+		speakersMap[sp.ID] = sp.Name
+	}
+
+	// Write SRT subtitle file
+	srtPath := filepath.Join(s.uploadDir, taskID, "subtitles.srt")
+	if err := os.WriteFile(srtPath, []byte(generateSRT(task.Subtitles, speakersMap)), 0644); err != nil {
+		s.logger.Error("video generation: SRT write failed", zap.String("taskId", taskID), zap.Error(err))
+		s.updateFailed(taskID, string(model.ErrVideoGenerationFailed), "无法创建字幕文件: "+err.Error())
+		return
+	}
+
+	// Ensure output directory exists
+	outputDir := filepath.Join(s.outputDir, taskID)
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		s.updateFailed(taskID, string(model.ErrVideoGenerationFailed), "无法创建输出目录: "+err.Error())
+		return
+	}
+
+	audioPath := filepath.Join(s.uploadDir, taskID, "audio.mp3")
+	outputPath := filepath.Join(outputDir, "video.mp4")
+
+	s.logger.Info("video generation: calling ffmpeg",
+		zap.String("taskId", taskID),
+		zap.String("output", outputPath),
+	)
+
+	if err := s.synthesizer.Synthesize(audioPath, srtPath, outputPath); err != nil {
+		s.logger.Error("video generation: ffmpeg failed", zap.String("taskId", taskID), zap.Error(err))
+		s.updateFailed(taskID, string(model.ErrVideoGenerationFailed), "ffmpeg 执行失败: "+err.Error())
+		return
+	}
+
+	// Mark task as completed
+	task.Status = model.StatusCompleted
+	task.OutputFile = outputPath
+	task.CompletedAt = time.Now().UTC().Format(time.RFC3339)
+	task.ErrorCode = ""
+	task.ErrorMessage = ""
+	if err := s.taskSvc.UpdateTask(task); err != nil {
+		s.logger.Error("video generation: failed to save completed task", zap.String("taskId", taskID), zap.Error(err))
+		return
+	}
+
+	s.logger.Info("video generation completed", zap.String("taskId", taskID), zap.String("output", outputPath))
+}
+
+func (s *VideoService) updateFailed(taskID, code, msg string) {
+	task, err := s.taskSvc.GetTask(taskID)
+	if err != nil {
+		s.logger.Error("updateFailed: task not found", zap.String("taskId", taskID))
+		return
+	}
+	task.Status = model.StatusFailed
+	task.ErrorCode = model.ErrorCode(code)
+	task.ErrorMessage = msg
+	if err := s.taskSvc.UpdateTask(task); err != nil {
+		s.logger.Error("updateFailed: save failed", zap.String("taskId", taskID), zap.Error(err))
+	}
+}
+
+// generateSRT converts subtitle data to SRT-format string.
+// Each entry: index\nstartTime --> endTime\n[SpeakerName] text\n\n
+func generateSRT(subtitles []model.Subtitle, speakersMap map[string]string) string {
+	var sb strings.Builder
+	for _, sub := range subtitles {
+		name := speakersMap[sub.SpeakerID]
+		if name == "" {
+			name = sub.SpeakerID
+		}
+		fmt.Fprintf(&sb, "%d\n%s --> %s\n[%s] %s\n\n",
+			sub.Index, sub.StartTime, sub.EndTime, name, sub.Text,
+		)
+	}
+	return sb.String()
 }

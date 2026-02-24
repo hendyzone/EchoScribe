@@ -157,7 +157,17 @@ func (h *TaskHandler) RetryTask(c *gin.Context) {
 }
 
 // DownloadVideo handles GET /api/tasks/:taskId/download.
-// Full implementation in Story 5.2.
+// Validates the output file path from task.json and streams the MP4 to the client.
 func (h *TaskHandler) DownloadVideo(c *gin.Context) {
-	respondError(c, http.StatusNotImplemented, "NOT_IMPLEMENTED", "下载功能即将上线", false)
+	taskID := c.Param("taskId")
+	task, err := h.taskSvc.GetTask(taskID)
+	if err != nil {
+		respondError(c, http.StatusNotFound, "TASK_NOT_FOUND", "任务不存在", false)
+		return
+	}
+	if task.Status != model.StatusCompleted || task.OutputFile == "" {
+		respondError(c, http.StatusNotFound, "NOT_COMPLETED", "视频尚未生成完成", false)
+		return
+	}
+	c.FileAttachment(task.OutputFile, "echoscribe-video.mp4")
 }

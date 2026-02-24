@@ -68,9 +68,9 @@ development_status:
   epic-4-retrospective: optional
 
   # Epic 5: 视频合成与 MP4 下载
-  epic-5: backlog
-  5-1-video-synthesis: backlog
-  5-2-download-page: backlog
+  epic-5: in-progress
+  5-1-video-synthesis: review
+  5-2-download-page: review
   epic-5-retrospective: optional
 
   # Epic 6: 错误处理、重试与系统运维
