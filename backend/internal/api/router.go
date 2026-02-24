@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"echoscribe/backend/internal/middleware"
+	"echoscribe/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -11,22 +12,25 @@ import (
 
 // SetupRouter creates and configures the Gin engine with middleware and routes.
 // Middleware registration order: Recovery → Logger → CORS (Recovery must be outermost).
-func SetupRouter(logger *zap.Logger) *gin.Engine {
-	r := gin.New() // Use gin.New() to manually control middleware, not gin.Default()
+func SetupRouter(logger *zap.Logger, taskSvc *service.TaskService) *gin.Engine {
+	r := gin.New()
 
 	r.Use(middleware.Recovery(logger))
 	r.Use(middleware.Logger(logger))
 	r.Use(middleware.CORS())
 
-	// Health check endpoint — returns bare {"status":"ok"} (not wrapped in {"data":...})
+	// Health check endpoint
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 
-	// API route group — handlers populated by subsequent stories
+	// API route group
+	taskHandler := NewTaskHandler(taskSvc)
 	api := r.Group("/api")
 	{
-		_ = api.Group("/tasks") // Story 2.1+ will register task handlers here
+		tasks := api.Group("/tasks")
+		tasks.POST("", taskHandler.CreateTask)
+		tasks.GET("/:taskId", taskHandler.GetTask)
 	}
 
 	return r

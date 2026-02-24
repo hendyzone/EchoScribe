@@ -1,0 +1,132 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"echoscribe/backend/internal/service"
+	"echoscribe/backend/internal/storage"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+)
+
+func setupRouterWithService(t *testing.T) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	logger, _ := zap.NewDevelopment()
+	dir := t.TempDir()
+	store, _ := storage.New(filepath.Join(dir, "uploads"), filepath.Join(dir, "outputs"))
+	taskSvc := service.NewTaskService(store, logger)
+	return SetupRouter(logger, taskSvc)
+}
+
+func multipartMP3(t *testing.T, content []byte, filename string) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	fw, _ := w.CreateFormFile("audio", filename)
+	fw.Write(content)
+	w.Close()
+	return &buf, w.FormDataContentType()
+}
+
+func TestCreateTask_Success(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	body, ct := multipartMP3(t, []byte("fake-mp3-data"), "test.mp3")
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", body)
+	req.Header.Set("Content-Type", ct)
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Errorf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	data := resp["data"]
+	if data["taskId"] == "" {
+		t.Error("expected taskId in response")
+	}
+	if data["status"] != "processing" {
+		t.Errorf("expected status=processing, got %v", data["status"])
+	}
+}
+
+func TestCreateTask_InvalidFormat(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	body, ct := multipartMP3(t, []byte("fake-data"), "test.txt")
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", body)
+	req.Header.Set("Content-Type", ct)
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", w.Code)
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["error"]["code"] != "INVALID_FORMAT" {
+		t.Errorf("expected INVALID_FORMAT, got %v", resp["error"]["code"])
+	}
+}
+
+func TestCreateTask_MissingFile(t *testing.T) {
+	router := setupRouterWithService(t)
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", nil)
+	req.Header.Set("Content-Type", "multipart/form-data")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", w.Code)
+	}
+}
+
+func TestGetTask_NotFound(t *testing.T) {
+	router := setupRouterWithService(t)
+	req, _ := http.NewRequest(http.MethodGet, "/api/tasks/nonexistent", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+func TestGetTask_Success(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	// First create a task
+	body, ct := multipartMP3(t, []byte("fake-mp3"), "audio.mp3")
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", body)
+	req.Header.Set("Content-Type", ct)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	var createResp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &createResp)
+	taskID := createResp["data"]["taskId"].(string)
+
+	// Now get it
+	req2, _ := http.NewRequest(http.MethodGet, "/api/tasks/"+taskID, nil)
+	w2 := httptest.NewRecorder()
+	router.ServeHTTP(w2, req2)
+
+	if w2.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w2.Code, w2.Body.String())
+	}
+	var getResp map[string]map[string]interface{}
+	json.Unmarshal(w2.Body.Bytes(), &getResp)
+	if getResp["data"]["taskId"] != taskID {
+		t.Errorf("expected taskId %s, got %v", taskID, getResp["data"]["taskId"])
+	}
+}

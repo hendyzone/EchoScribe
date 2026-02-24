@@ -48,9 +48,9 @@ development_status:
   epic-1-retrospective: optional
 
   # Epic 2: MP3 上传与任务状态管理
-  epic-2: backlog
-  2-1-mp3-upload-task: backlog
-  2-2-task-status-api: backlog
+  epic-2: in-progress
+  2-1-mp3-upload-task: review
+  2-2-task-status-api: review
   2-3-frontend-upload-polling: backlog
   epic-2-retrospective: optional
 
