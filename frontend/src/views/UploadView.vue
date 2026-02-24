@@ -10,7 +10,7 @@
       </div>
 
       <!-- File picker -->
-      <div v-if="!taskStore.taskId || ['completed','failed'].includes(taskStore.status)">
+      <div v-if="!taskStore.taskId || taskStore.status === 'completed'">
         <label
           class="block w-full border-2 border-dashed border-gray-300 rounded-xl p-8 text-center cursor-pointer hover:border-blue-400 transition-colors"
           :class="{ 'opacity-50 cursor-not-allowed': taskStore.isUploading }"

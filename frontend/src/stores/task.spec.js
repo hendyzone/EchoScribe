@@ -68,6 +68,29 @@ describe('useTaskStore polling', () => {
     expect(store.taskId).toBe('x')
     store.stopPolling()
   })
+
+  it('captures errorCode and errorMessage when polling receives failed status', async () => {
+    vi.useFakeTimers()
+    getTask.mockResolvedValue({
+      taskId: 'task-fail',
+      status: 'failed',
+      createdAt: '2026-02-24T10:00:00Z',
+      errorCode: 'TRANSCRIPTION_FAILED',
+      errorMessage: 'Gemini API 暂时不可用',
+    })
+
+    const store = useTaskStore()
+    store.startPolling('task-fail')
+    vi.advanceTimersByTime(4000)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(store.errorCode).toBe('TRANSCRIPTION_FAILED')
+    expect(store.errorMessage).toBe('Gemini API 暂时不可用')
+    expect(store.status).toBe('failed')
+    store.stopPolling()
+    vi.useRealTimers()
+  })
 })
 
 describe('useTaskStore.reset', () => {
@@ -79,5 +102,35 @@ describe('useTaskStore.reset', () => {
     store.reset()
     expect(store.taskId).toBeNull()
     expect(store.status).toBeNull()
+  })
+})
+
+describe('useTaskStore.retry', () => {
+  it('calls retryTask with current taskId, clears error state, sets processing, restarts polling', async () => {
+    retryTask.mockResolvedValue({ status: 'processing' })
+    getTask.mockResolvedValue({ taskId: 'task-1', status: 'processing', createdAt: '' })
+
+    const store = useTaskStore()
+    // Simulate a failed task state
+    store.$patch({
+      taskId: 'task-1',
+      status: 'failed',
+      errorCode: 'TRANSCRIPTION_FAILED',
+      errorMessage: 'Gemini API 暂时不可用',
+    })
+
+    await store.retry()
+    store.stopPolling()
+
+    expect(retryTask).toHaveBeenCalledWith('task-1')
+    expect(store.errorCode).toBeNull()
+    expect(store.errorMessage).toBeNull()
+    expect(store.status).toBe('processing')
+  })
+
+  it('does nothing if taskId is null', async () => {
+    const store = useTaskStore()
+    await store.retry()
+    expect(retryTask).not.toHaveBeenCalled()
   })
 })
