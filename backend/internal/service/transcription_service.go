@@ -40,7 +40,11 @@ func (s *TranscriptionService) Process(taskID string) {
 		if errors.Is(err, openrouter.ErrTranscriptionTimeout) {
 			errCode = model.ErrTranscriptionTimeout
 		}
-		s.logger.Error("转录失败", zap.String("taskId", taskID), zap.Error(err))
+		s.logger.Error("转录失败",
+			zap.String("taskId", taskID),
+			zap.String("errorCode", string(errCode)),
+			zap.Error(err),
+		)
 		s.updateFailed(taskID, errCode, err.Error())
 		return
 	}

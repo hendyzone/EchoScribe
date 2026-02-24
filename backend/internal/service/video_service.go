@@ -100,6 +100,11 @@ func (s *VideoService) Generate(taskID string) {
 }
 
 func (s *VideoService) updateFailed(taskID, code, msg string) {
+	s.logger.Error("视频生成失败",
+		zap.String("taskId", taskID),
+		zap.String("errorCode", code),
+		zap.String("errorMessage", msg),
+	)
 	task, err := s.taskSvc.GetTask(taskID)
 	if err != nil {
 		s.logger.Error("updateFailed: task not found", zap.String("taskId", taskID))

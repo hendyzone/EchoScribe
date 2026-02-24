@@ -257,3 +257,60 @@ func TestGenerateVideo_Success(t *testing.T) {
 		t.Errorf("expected status=generating, got %v", resp["data"]["status"])
 	}
 }
+
+func TestRetryTask_Success(t *testing.T) {
+	router, store, _ := setupRouterWithStore(t)
+
+	// Insert a failed task
+	task := &model.Task{
+		TaskID:       "retry-task-id",
+		Status:       model.StatusFailed,
+		ErrorCode:    model.ErrTranscriptionFailed,
+		ErrorMessage: "Gemini API 暂时不可用",
+		Speakers:     []model.Speaker{},
+		Subtitles:    []model.Subtitle{},
+		CreatedAt:    time.Now().UTC().Format(time.RFC3339),
+	}
+	store.Save(task)
+
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks/retry-task-id/retry", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["data"]["status"] != "processing" {
+		t.Errorf("expected status=processing, got %v", resp["data"]["status"])
+	}
+}
+
+func TestRetryTask_NotFailed(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	// Create a task (status=processing) — retry should fail
+	body, ct := multipartMP3(t, []byte("fake-mp3"), "audio.mp3")
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", body)
+	req.Header.Set("Content-Type", ct)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	var createResp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &createResp)
+	taskID := createResp["data"]["taskId"].(string)
+
+	req2, _ := http.NewRequest(http.MethodPost, "/api/tasks/"+taskID+"/retry", nil)
+	w2 := httptest.NewRecorder()
+	router.ServeHTTP(w2, req2)
+
+	if w2.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d: %s", w2.Code, w2.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w2.Body.Bytes(), &resp)
+	if resp["error"]["code"] != "INVALID_STATE" {
+		t.Errorf("expected INVALID_STATE, got %v", resp["error"]["code"])
+	}
+}

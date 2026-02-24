@@ -113,3 +113,19 @@ func (s *TaskService) generateAsync(taskID string) {
 		s.logger.Info("video generation started (stub — no video service configured)", zap.String("taskId", taskID))
 	}
 }
+
+// RetryTask resets a failed task to processing and restarts the transcription pipeline.
+func (s *TaskService) RetryTask(taskID string) error {
+	task, err := s.store.GetByID(taskID)
+	if err != nil {
+		return fmt.Errorf("get task: %w", err)
+	}
+	task.Status = model.StatusProcessing
+	task.ErrorCode = ""
+	task.ErrorMessage = ""
+	if err := s.store.Save(task); err != nil {
+		return fmt.Errorf("save task: %w", err)
+	}
+	go s.processAsync(taskID)
+	return nil
+}

@@ -155,9 +155,23 @@ func (h *TaskHandler) GenerateVideo(c *gin.Context) {
 }
 
 // RetryTask handles POST /api/tasks/:taskId/retry.
-// Full implementation in Story 6.2.
+// Resets a failed task to processing and re-launches the transcription pipeline.
 func (h *TaskHandler) RetryTask(c *gin.Context) {
-	respondError(c, http.StatusNotImplemented, "NOT_IMPLEMENTED", "重试功能即将上线", false)
+	taskID := c.Param("taskId")
+	task, err := h.taskSvc.GetTask(taskID)
+	if err != nil {
+		respondError(c, http.StatusNotFound, "TASK_NOT_FOUND", "任务不存在", false)
+		return
+	}
+	if task.Status != model.StatusFailed {
+		respondError(c, http.StatusBadRequest, "INVALID_STATE", "任务当前状态不允许重试", false)
+		return
+	}
+	if err := h.taskSvc.RetryTask(taskID); err != nil {
+		respondError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "重试失败: "+err.Error(), false)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"status": model.StatusProcessing}})
 }
 
 // DownloadVideo handles GET /api/tasks/:taskId/download.

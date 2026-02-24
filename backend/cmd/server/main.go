@@ -7,6 +7,7 @@ import (
 
 	"echoscribe/backend/configs"
 	"echoscribe/backend/internal/api"
+	"echoscribe/backend/internal/scheduler"
 	"echoscribe/backend/internal/service"
 	"echoscribe/backend/internal/storage"
 	"echoscribe/backend/pkg/audio"
@@ -48,6 +49,11 @@ func main() {
 	synth := audio.New(cfg.FFmpegPath, backgroundPath)
 	videoSvc := service.NewVideoService(taskSvc, synth, cfg.UploadDir, cfg.OutputDir, logger)
 	taskSvc.SetVideoService(videoSvc)
+
+	// Start scheduled cleanup
+	cleaner := scheduler.New(store, cfg.UploadDir, cfg.OutputDir, cfg.CleanupIntervalHours, cfg.FileRetentionHours, logger)
+	cleaner.Start()
+	defer cleaner.Stop()
 
 	router := api.SetupRouter(logger, taskSvc)
 

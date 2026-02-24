@@ -76,7 +76,7 @@ development_status:
   # Epic 6: 错误处理、重试与系统运维
   epic-6: in-progress
   6-1-error-display: review
-  6-2-retry-endpoint: backlog
-  6-3-logging-middleware: backlog
-  6-4-scheduled-cleanup: backlog
+  6-2-retry-endpoint: review
+  6-3-logging-middleware: review
+  6-4-scheduled-cleanup: review
   epic-6-retrospective: optional
