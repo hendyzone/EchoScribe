@@ -65,13 +65,17 @@ func (h *TaskHandler) GetTask(c *gin.Context) {
 		respondError(c, http.StatusNotFound, "TASK_NOT_FOUND", "任务不存在", false)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"data": gin.H{
-			"taskId":    task.TaskID,
-			"status":    task.Status,
-			"createdAt": task.CreatedAt,
-		},
-	})
+	data := gin.H{
+		"taskId":    task.TaskID,
+		"status":    task.Status,
+		"createdAt": task.CreatedAt,
+	}
+	// Include error details when task has failed so the frontend can display them
+	if task.Status == model.StatusFailed {
+		data["errorCode"] = task.ErrorCode
+		data["errorMessage"] = task.ErrorMessage
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
 }
 
 // GetSubtitles handles GET /api/tasks/:taskId/subtitles.

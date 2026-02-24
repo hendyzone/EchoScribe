@@ -19,6 +19,10 @@ export const useTaskStore = defineStore('task', () => {
         const data = await getTask(id)
         status.value = data.status
         createdAt.value = data.createdAt
+        if (data.status === 'failed') {
+          errorCode.value = data.errorCode ?? null
+          errorMessage.value = data.errorMessage ?? null
+        }
         if (['completed', 'failed', 'transcribed'].includes(data.status)) {
           stopPolling()
         }

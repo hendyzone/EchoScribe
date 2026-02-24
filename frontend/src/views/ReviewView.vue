@@ -47,6 +47,13 @@ watch(
     if (newStatus === 'completed' && taskStore.taskId === taskId) {
       router.push(`/download/${taskId}`)
     }
+    if (newStatus === 'failed' && isGenerating.value) {
+      isGenerating.value = false
+      generateError.value =
+        taskStore.errorCode === 'VIDEO_GENERATION_FAILED'
+          ? '视频生成失败，请点击重试'
+          : taskStore.errorMessage || '生成失败，请重试'
+    }
   },
 )
 </script>

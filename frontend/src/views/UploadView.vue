@@ -51,11 +51,15 @@
         <div v-else-if="taskStore.status === 'failed'" class="text-red-600">
           <div class="text-4xl mb-3">❌</div>
           <p class="font-medium">处理失败</p>
-          <p class="text-sm mt-1">{{ taskStore.errorMessage }}</p>
+          <p class="text-sm mt-1">{{ errorDisplayMessage }}</p>
           <button
+            v-if="isRetryable"
             class="mt-4 px-6 py-2 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-colors"
             @click="taskStore.retry()"
-          >重试</button>
+          >
+            重试
+          </button>
+          <p v-else class="mt-3 text-xs text-red-400">请刷新页面重新上传</p>
         </div>
       </div>
 
@@ -72,13 +76,31 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useTaskStore } from '../stores/task.js'
 
 const taskStore = useTaskStore()
 const router = useRouter()
 const selectedFile = ref(null)
+
+// Code-specific error messages per epic spec
+const errorDisplayMessage = computed(() => {
+  const code = taskStore.errorCode
+  if (code === 'TRANSCRIPTION_FAILED' || code === 'TRANSCRIPTION_TIMEOUT') {
+    return '转录失败，Gemini API 暂时不可用，请点击重试'
+  }
+  if (code === 'VIDEO_GENERATION_FAILED') {
+    return '视频生成失败，请点击重试'
+  }
+  return taskStore.errorMessage || '处理失败，请重试'
+})
+
+const isRetryable = computed(() => {
+  return ['TRANSCRIPTION_FAILED', 'TRANSCRIPTION_TIMEOUT', 'VIDEO_GENERATION_FAILED'].includes(
+    taskStore.errorCode,
+  )
+})
 
 function onFileChange(e) {
   selectedFile.value = e.target.files[0] || null
