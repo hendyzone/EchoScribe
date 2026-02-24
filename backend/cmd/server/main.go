@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"echoscribe/backend/configs"
 	"echoscribe/backend/internal/api"
@@ -15,6 +17,26 @@ import (
 
 	"go.uber.org/zap"
 )
+
+// parseSize converts a size string like "500MB" or "2GB" to bytes.
+// Returns 0 (no limit) if the string cannot be parsed.
+func parseSize(s string) int64 {
+	s = strings.TrimSpace(strings.ToUpper(s))
+	switch {
+	case strings.HasSuffix(s, "GB"):
+		n, _ := strconv.ParseInt(strings.TrimSuffix(s, "GB"), 10, 64)
+		return n * 1024 * 1024 * 1024
+	case strings.HasSuffix(s, "MB"):
+		n, _ := strconv.ParseInt(strings.TrimSuffix(s, "MB"), 10, 64)
+		return n * 1024 * 1024
+	case strings.HasSuffix(s, "KB"):
+		n, _ := strconv.ParseInt(strings.TrimSuffix(s, "KB"), 10, 64)
+		return n * 1024
+	default:
+		n, _ := strconv.ParseInt(s, 10, 64)
+		return n
+	}
+}
 
 func main() {
 	cfg, err := configs.Load()
@@ -55,7 +77,7 @@ func main() {
 	cleaner.Start()
 	defer cleaner.Stop()
 
-	router := api.SetupRouter(logger, taskSvc)
+	router := api.SetupRouter(logger, taskSvc, parseSize(cfg.MaxUploadSize))
 
 	addr := fmt.Sprintf(":%s", cfg.ServerPort)
 	logger.Info("服务启动", zap.String("port", cfg.ServerPort))

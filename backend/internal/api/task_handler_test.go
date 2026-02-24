@@ -6,7 +6,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +33,17 @@ func setupRouterWithStore(t *testing.T) (*gin.Engine, *storage.TaskStore, *servi
 	dir := t.TempDir()
 	store, _ := storage.New(filepath.Join(dir, "uploads"), filepath.Join(dir, "outputs"))
 	taskSvc := service.NewTaskService(store, logger)
-	return SetupRouter(logger, taskSvc), store, taskSvc
+	return SetupRouter(logger, taskSvc, 0), store, taskSvc
+}
+
+func setupRouterWithMaxSize(t *testing.T, maxBytes int64) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	logger, _ := zap.NewDevelopment()
+	dir := t.TempDir()
+	store, _ := storage.New(filepath.Join(dir, "uploads"), filepath.Join(dir, "outputs"))
+	taskSvc := service.NewTaskService(store, logger)
+	return SetupRouter(logger, taskSvc, maxBytes)
 }
 
 func multipartMP3(t *testing.T, content []byte, filename string) (*bytes.Buffer, string) {
@@ -258,6 +270,37 @@ func TestGenerateVideo_Success(t *testing.T) {
 	}
 }
 
+func TestGetTask_FailedWithDetails(t *testing.T) {
+	router, store, _ := setupRouterWithStore(t)
+
+	task := &model.Task{
+		TaskID:       "failed-task-id",
+		Status:       model.StatusFailed,
+		ErrorCode:    model.ErrTranscriptionFailed,
+		ErrorMessage: "Gemini API 暂时不可用",
+		Speakers:     []model.Speaker{},
+		Subtitles:    []model.Subtitle{},
+		CreatedAt:    time.Now().UTC().Format(time.RFC3339),
+	}
+	store.Save(task)
+
+	req, _ := http.NewRequest(http.MethodGet, "/api/tasks/failed-task-id", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["data"]["errorCode"] != string(model.ErrTranscriptionFailed) {
+		t.Errorf("expected errorCode=%s, got %v", model.ErrTranscriptionFailed, resp["data"]["errorCode"])
+	}
+	if resp["data"]["errorMessage"] != "Gemini API 暂时不可用" {
+		t.Errorf("expected errorMessage, got %v", resp["data"]["errorMessage"])
+	}
+}
+
 func TestRetryTask_Success(t *testing.T) {
 	router, store, _ := setupRouterWithStore(t)
 
@@ -312,5 +355,187 @@ func TestRetryTask_NotFailed(t *testing.T) {
 	json.Unmarshal(w2.Body.Bytes(), &resp)
 	if resp["error"]["code"] != "INVALID_STATE" {
 		t.Errorf("expected INVALID_STATE, got %v", resp["error"]["code"])
+	}
+}
+
+func TestCreateTask_TooLarge(t *testing.T) {
+	// Allow only 10 bytes — our fake MP3 content will exceed this
+	router := setupRouterWithMaxSize(t, 10)
+
+	body, ct := multipartMP3(t, []byte("fake-mp3-data-exceeds-limit"), "test.mp3")
+	req, _ := http.NewRequest(http.MethodPost, "/api/tasks", body)
+	req.Header.Set("Content-Type", ct)
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["error"]["code"] != "UPLOAD_TOO_LARGE" {
+		t.Errorf("expected UPLOAD_TOO_LARGE, got %v", resp["error"]["code"])
+	}
+}
+
+func TestGetSubtitles_Success(t *testing.T) {
+	router, store, _ := setupRouterWithStore(t)
+
+	// Insert a transcribed task with actual speakers and subtitles data
+	task := &model.Task{
+		TaskID: "test-subtitles-task",
+		Status: model.StatusTranscribed,
+		Speakers: []model.Speaker{
+			{ID: "S1", Name: "说话人1"},
+			{ID: "S2", Name: "说话人2"},
+		},
+		Subtitles: []model.Subtitle{
+			{Index: 1, SpeakerID: "S1", Text: "大家好", StartTime: "00:00:01,000", EndTime: "00:00:03,000"},
+			{Index: 2, SpeakerID: "S2", Text: "你好", StartTime: "00:00:04,000", EndTime: "00:00:06,000"},
+		},
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := store.Save(task); err != nil {
+		t.Fatalf("store.Save: %v", err)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, "/api/tasks/test-subtitles-task/subtitles", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		Data struct {
+			Speakers  []map[string]interface{} `json:"speakers"`
+			Subtitles []map[string]interface{} `json:"subtitles"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(resp.Data.Speakers) != 2 {
+		t.Errorf("speakers count = %d, want 2", len(resp.Data.Speakers))
+	}
+	if resp.Data.Speakers[0]["id"] != "S1" {
+		t.Errorf("speakers[0].id = %v, want S1", resp.Data.Speakers[0]["id"])
+	}
+	if len(resp.Data.Subtitles) != 2 {
+		t.Errorf("subtitles count = %d, want 2", len(resp.Data.Subtitles))
+	}
+	sub := resp.Data.Subtitles[0]
+	if sub["speakerId"] != "S1" {
+		t.Errorf("subtitles[0].speakerId = %v, want S1", sub["speakerId"])
+	}
+	if sub["text"] != "大家好" {
+		t.Errorf("subtitles[0].text = %v, want 大家好", sub["text"])
+	}
+	if sub["startTime"] != "00:00:01,000" {
+		t.Errorf("subtitles[0].startTime = %v, want 00:00:01,000", sub["startTime"])
+	}
+}
+
+func TestGetSubtitles_NotFound(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	req, _ := http.NewRequest(http.MethodGet, "/api/tasks/nonexistent-task/subtitles", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["error"]["code"] != "TASK_NOT_FOUND" {
+		t.Errorf("expected TASK_NOT_FOUND, got %v", resp["error"]["code"])
+	}
+}
+
+func TestDownloadVideo_TaskNotFound(t *testing.T) {
+	router := setupRouterWithService(t)
+
+	req, _ := http.NewRequest(http.MethodGet, "/api/tasks/nonexistent-task/download", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["error"]["code"] != "TASK_NOT_FOUND" {
+		t.Errorf("expected TASK_NOT_FOUND, got %v", resp["error"]["code"])
+	}
+}
+
+func TestDownloadVideo_NotCompleted(t *testing.T) {
+	router, store, _ := setupRouterWithStore(t)
+
+	// Insert a task with status=processing (not completed)
+	task := &model.Task{
+		TaskID:    "download-processing-task",
+		Status:    model.StatusProcessing,
+		Speakers:  []model.Speaker{},
+		Subtitles: []model.Subtitle{},
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := store.Save(task); err != nil {
+		t.Fatalf("failed to save task: %v", err)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, "/api/tasks/download-processing-task/download", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["error"]["code"] != "NOT_COMPLETED" {
+		t.Errorf("expected NOT_COMPLETED, got %v", resp["error"]["code"])
+	}
+}
+
+func TestDownloadVideo_Success(t *testing.T) {
+	router, store, _ := setupRouterWithStore(t)
+
+	// Create a real temporary MP4 file for Gin's FileAttachment to serve
+	tmpFile, err := os.CreateTemp(t.TempDir(), "echoscribe-*.mp4")
+	if err != nil {
+		t.Fatalf("failed to create temp file: %v", err)
+	}
+	tmpFile.WriteString("fake-mp4-content")
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	// Insert a completed task pointing to the temp file
+	task := &model.Task{
+		TaskID:      "download-completed-task",
+		Status:      model.StatusCompleted,
+		OutputFile:  tmpFile.Name(),
+		Speakers:    []model.Speaker{},
+		Subtitles:   []model.Subtitle{},
+		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+		CompletedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := store.Save(task); err != nil {
+		t.Fatalf("failed to save task: %v", err)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, "/api/tasks/download-completed-task/download", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	cd := w.Header().Get("Content-Disposition")
+	if !strings.Contains(cd, "echoscribe-video.mp4") {
+		t.Errorf("expected Content-Disposition to contain echoscribe-video.mp4, got: %s", cd)
 	}
 }

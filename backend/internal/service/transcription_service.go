@@ -11,16 +11,22 @@ import (
 	"go.uber.org/zap"
 )
 
+// Transcriber is the interface implemented by *openrouter.Client.
+// Declaring it here allows TranscriptionService to be tested with a mock.
+type Transcriber interface {
+	Transcribe(audioPath string) (*openrouter.TranscribeResult, error)
+}
+
 // TranscriptionService handles async audio transcription via OpenRouter/Gemini.
 type TranscriptionService struct {
-	client    *openrouter.Client
+	client    Transcriber
 	taskSvc   *TaskService
 	uploadDir string
 	logger    *zap.Logger
 }
 
 // NewTranscriptionService creates a TranscriptionService.
-func NewTranscriptionService(client *openrouter.Client, taskSvc *TaskService, uploadDir string, logger *zap.Logger) *TranscriptionService {
+func NewTranscriptionService(client Transcriber, taskSvc *TaskService, uploadDir string, logger *zap.Logger) *TranscriptionService {
 	return &TranscriptionService{
 		client:    client,
 		taskSvc:   taskSvc,

@@ -13,12 +13,13 @@ import (
 
 // TaskHandler handles all /api/tasks/* HTTP endpoints.
 type TaskHandler struct {
-	taskSvc *service.TaskService
+	taskSvc       *service.TaskService
+	maxUploadSize int64 // bytes; 0 means no limit
 }
 
 // NewTaskHandler creates a TaskHandler.
-func NewTaskHandler(taskSvc *service.TaskService) *TaskHandler {
-	return &TaskHandler{taskSvc: taskSvc}
+func NewTaskHandler(taskSvc *service.TaskService, maxUploadSize int64) *TaskHandler {
+	return &TaskHandler{taskSvc: taskSvc, maxUploadSize: maxUploadSize}
 }
 
 // CreateTask handles POST /api/tasks (multipart/form-data with audio file).
@@ -33,6 +34,11 @@ func (h *TaskHandler) CreateTask(c *gin.Context) {
 	ct := fileHeader.Header.Get("Content-Type")
 	if ext != ".mp3" && ct != "audio/mpeg" {
 		respondError(c, http.StatusBadRequest, "INVALID_FORMAT", "仅支持 MP3 格式文件", false)
+		return
+	}
+
+	if h.maxUploadSize > 0 && fileHeader.Size > h.maxUploadSize {
+		respondError(c, http.StatusBadRequest, "UPLOAD_TOO_LARGE", "文件大小超出限制", false)
 		return
 	}
 
