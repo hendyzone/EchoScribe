@@ -51,7 +51,7 @@ development_status:
   epic-2: in-progress
   2-1-mp3-upload-task: review
   2-2-task-status-api: review
-  2-3-frontend-upload-polling: backlog
+  2-3-frontend-upload-polling: review
   epic-2-retrospective: optional
 
   # Epic 3: AI 转录与说话人识别
