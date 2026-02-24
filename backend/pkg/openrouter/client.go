@@ -20,7 +20,7 @@ type Client struct {
 func New(apiKey string, timeoutSeconds int) *Client {
 	rc := resty.New().
 		SetBaseURL("https://openrouter.ai/api/v1").
-		SetTimeout(time.Duration(timeoutSeconds) * time.Second).
+		SetTimeout(time.Duration(timeoutSeconds)*time.Second).
 		SetHeader("Authorization", "Bearer "+apiKey).
 		SetHeader("Content-Type", "application/json")
 	return &Client{httpClient: rc, apiKey: apiKey}
@@ -67,7 +67,7 @@ func (c *Client) Transcribe(audioPath string) (*TranscribeResult, error) {
 	encoded := base64.StdEncoding.EncodeToString(audioData)
 
 	reqBody := map[string]interface{}{
-		"model": "google/gemini-flash-1.5",
+		"model": "google/gemini-2.5-pro-preview",
 		"messages": []map[string]interface{}{
 			{
 				"role": "user",
