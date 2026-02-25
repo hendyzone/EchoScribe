@@ -27,7 +27,7 @@ func (m *mockTranscriber) Transcribe(_ string) (*openrouter.TranscribeResult, er
 // mockSplitter implements Splitter by returning the input path as a single chunk.
 type mockSplitter struct{}
 
-func (m *mockSplitter) Split(inputPath, _ string, _ int) ([]string, error) {
+func (m *mockSplitter) Split(inputPath, _ string, _, _ int) ([]string, error) {
 	return []string{inputPath}, nil
 }
 

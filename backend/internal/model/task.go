@@ -17,10 +17,11 @@ const (
 type ErrorCode string
 
 const (
-	ErrUploadTooLarge        ErrorCode = "UPLOAD_TOO_LARGE"
-	ErrTranscriptionFailed   ErrorCode = "TRANSCRIPTION_FAILED"
-	ErrTranscriptionTimeout  ErrorCode = "TRANSCRIPTION_TIMEOUT"
-	ErrVideoGenerationFailed ErrorCode = "VIDEO_GENERATION_FAILED"
+	ErrUploadTooLarge          ErrorCode = "UPLOAD_TOO_LARGE"
+	ErrTranscriptionFailed     ErrorCode = "TRANSCRIPTION_FAILED"
+	ErrTranscriptionTimeout    ErrorCode = "TRANSCRIPTION_TIMEOUT"
+	ErrTranscriptionNoCredits  ErrorCode = "TRANSCRIPTION_NO_CREDITS"
+	ErrVideoGenerationFailed   ErrorCode = "VIDEO_GENERATION_FAILED"
 )
 
 // Task is the central data structure persisted as task.json.

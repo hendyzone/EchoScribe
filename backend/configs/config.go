@@ -30,7 +30,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("OUTPUT_DIR", "./data/outputs")
 	viper.SetDefault("MAX_UPLOAD_SIZE", "500MB")
 	viper.SetDefault("FFMPEG_PATH", "ffmpeg")
-	viper.SetDefault("API_TIMEOUT_SECONDS", 300)
+	viper.SetDefault("API_TIMEOUT_SECONDS", 600)
 	viper.SetDefault("CLEANUP_INTERVAL_HOURS", 1)
 	viper.SetDefault("FILE_RETENTION_HOURS", 24)
 

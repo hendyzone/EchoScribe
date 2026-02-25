@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -81,7 +82,8 @@ func (c *Client) Transcribe(audioPath string) (*TranscribeResult, error) {
 	encoded := base64.StdEncoding.EncodeToString(audioData)
 
 	reqBody := map[string]interface{}{
-		"model": "google/gemini-3.1-pro-preview",
+		"model":  "google/gemini-3.1-pro-preview",
+		"stream": false, // disable SSE streaming to get a single JSON response
 		"messages": []map[string]interface{}{
 			{
 				"role": "user",
@@ -119,6 +121,9 @@ func (c *Client) Transcribe(audioPath string) (*TranscribeResult, error) {
 		zap.String("body", string(resp.Body())),
 	)
 
+	if resp.StatusCode() == 402 {
+		return nil, fmt.Errorf("%w: %s", ErrTranscriptionNoCredits, resp.Body())
+	}
 	if resp.StatusCode() == 429 {
 		return nil, fmt.Errorf("%w: rate limited", ErrTranscriptionFailed)
 	}
@@ -134,6 +139,10 @@ func (c *Client) Transcribe(audioPath string) (*TranscribeResult, error) {
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			Error *struct {
+				Message string `json:"message"`
+				Code    int    `json:"code"`
+			} `json:"error"`
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(resp.Body(), &apiResp); err != nil {
@@ -143,15 +152,40 @@ func (c *Client) Transcribe(audioPath string) (*TranscribeResult, error) {
 		return nil, fmt.Errorf("%w: empty response", ErrTranscriptionFailed)
 	}
 
+	// choices[0].error indicates a provider-level error even when HTTP status is 200
+	if apiResp.Choices[0].Error != nil {
+		e := apiResp.Choices[0].Error
+		return nil, fmt.Errorf("%w: provider error %d: %s", ErrTranscriptionFailed, e.Code, e.Message)
+	}
+
 	content := apiResp.Choices[0].Message.Content
+	if content == "" {
+		return nil, fmt.Errorf("%w: empty content in response", ErrTranscriptionFailed)
+	}
+	content = stripMarkdownCodeBlock(content)
 	var result TranscribeResult
 	if err := json.Unmarshal([]byte(content), &result); err != nil {
-		return nil, fmt.Errorf("parse transcription json: %w", err)
+		return nil, fmt.Errorf("parse transcription json: %w\ncontent: %s", err, content)
 	}
 	return &result, nil
 }
 
 var (
-	ErrTranscriptionFailed  = fmt.Errorf("TRANSCRIPTION_FAILED")
-	ErrTranscriptionTimeout = fmt.Errorf("TRANSCRIPTION_TIMEOUT")
+	ErrTranscriptionFailed    = fmt.Errorf("TRANSCRIPTION_FAILED")
+	ErrTranscriptionTimeout   = fmt.Errorf("TRANSCRIPTION_TIMEOUT")
+	ErrTranscriptionNoCredits = fmt.Errorf("TRANSCRIPTION_NO_CREDITS")
 )
+
+// stripMarkdownCodeBlock removes ```json ... ``` or ``` ... ``` wrapping that
+// models sometimes add despite being instructed to return plain JSON.
+func stripMarkdownCodeBlock(s string) string {
+	s = strings.TrimSpace(s)
+	for _, fence := range []string{"```json", "```"} {
+		if strings.HasPrefix(s, fence) {
+			s = strings.TrimPrefix(s, fence)
+			s = strings.TrimSuffix(s, "```")
+			return strings.TrimSpace(s)
+		}
+	}
+	return s
+}

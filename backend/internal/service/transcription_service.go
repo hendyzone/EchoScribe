@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"echoscribe/backend/internal/model"
@@ -17,9 +18,9 @@ type Transcriber interface {
 	Transcribe(audioPath string) (*openrouter.TranscribeResult, error)
 }
 
-// Splitter can split an audio file into sequential chunks.
+// Splitter can split an audio file into overlapping chunks.
 type Splitter interface {
-	Split(inputPath, chunksDir string, chunkSeconds int) ([]string, error)
+	Split(inputPath, chunksDir string, chunkSeconds, overlapSeconds int) ([]string, error)
 }
 
 // TranscriptionService handles async audio transcription via OpenRouter/Gemini.
@@ -50,7 +51,7 @@ func (s *TranscriptionService) Process(taskID string) {
 	audioPath := filepath.Join(s.uploadDir, taskID, "audio.mp3")
 	chunksDir := filepath.Join(s.uploadDir, taskID, "chunks")
 
-	chunks, err := s.splitter.Split(audioPath, chunksDir, chunkSeconds)
+	chunks, err := s.splitter.Split(audioPath, chunksDir, chunkSeconds, overlapSeconds)
 	if err != nil {
 		s.logger.Error("音频分片失败", zap.String("taskId", taskID), zap.Error(err))
 		s.updateFailed(taskID, model.ErrTranscriptionFailed, err.Error())
@@ -58,25 +59,66 @@ func (s *TranscriptionService) Process(taskID string) {
 	}
 	s.logger.Info("音频分片完成", zap.String("taskId", taskID), zap.Int("chunks", len(chunks)))
 
-	results := make([]*openrouter.TranscribeResult, 0, len(chunks))
+	results := make([]*openrouter.TranscribeResult, len(chunks))
+	var (
+		wg           sync.WaitGroup
+		sem          = make(chan struct{}, maxConcurrentChunks)
+		firstErr     error
+		firstErrCode model.ErrorCode
+		errOnce      sync.Once
+	)
 	for i, chunkPath := range chunks {
-		s.logger.Info("转录分片", zap.String("taskId", taskID),
-			zap.Int("chunk", i+1), zap.Int("total", len(chunks)))
-		result, err := s.client.Transcribe(chunkPath)
-		if err != nil {
-			errCode := model.ErrTranscriptionFailed
-			if errors.Is(err, openrouter.ErrTranscriptionTimeout) {
-				errCode = model.ErrTranscriptionTimeout
+		wg.Add(1)
+		go func(idx int, path string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			s.logger.Info("转录分片", zap.String("taskId", taskID),
+				zap.Int("chunk", idx+1), zap.Int("total", len(chunks)))
+			var result *openrouter.TranscribeResult
+			var lastErr error
+			for attempt := 1; attempt <= maxTranscribeAttempts; attempt++ {
+				result, lastErr = s.client.Transcribe(path)
+				if lastErr == nil {
+					break
+				}
+				// Non-retryable errors: stop immediately without further attempts.
+				if errors.Is(lastErr, openrouter.ErrTranscriptionNoCredits) {
+					break
+				}
+				s.logger.Warn("分片转录失败，准备重试",
+					zap.String("taskId", taskID),
+					zap.Int("chunk", idx+1),
+					zap.Int("attempt", attempt),
+					zap.Int("maxAttempts", maxTranscribeAttempts),
+					zap.Error(lastErr))
 			}
-			s.logger.Error("分片转录失败", zap.String("taskId", taskID),
-				zap.Int("chunk", i+1), zap.String("errorCode", string(errCode)), zap.Error(err))
-			s.updateFailed(taskID, errCode, err.Error())
-			return
-		}
-		results = append(results, result)
+			if lastErr != nil {
+				errCode := model.ErrTranscriptionFailed
+				if errors.Is(lastErr, openrouter.ErrTranscriptionTimeout) {
+					errCode = model.ErrTranscriptionTimeout
+				} else if errors.Is(lastErr, openrouter.ErrTranscriptionNoCredits) {
+					errCode = model.ErrTranscriptionNoCredits
+				}
+				s.logger.Error("分片转录最终失败", zap.String("taskId", taskID),
+					zap.Int("chunk", idx+1), zap.String("errorCode", string(errCode)), zap.Error(lastErr))
+				errOnce.Do(func() {
+					firstErr = lastErr
+					firstErrCode = errCode
+				})
+				return
+			}
+			results[idx] = result
+		}(i, chunkPath)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		s.updateFailed(taskID, firstErrCode, firstErr.Error())
+		return
 	}
 
-	merged := mergeChunkResults(results, chunkSeconds)
+	merged := mergeChunkResults(results, chunkSeconds, overlapSeconds)
 
 	task, err := s.taskSvc.GetTask(taskID)
 	if err != nil {
@@ -124,12 +166,24 @@ func (s *TranscriptionService) updateFailed(taskID string, code model.ErrorCode,
 }
 
 // chunkSeconds is the max duration per chunk sent to the transcription API.
-const chunkSeconds = 300 // 5 minutes
+const chunkSeconds = 180 // 3 minutes
 
-// mergeChunkResults merges transcription results from multiple chunks into one.
-// Timestamps are offset by chunkIdx * chunkSeconds.
+// overlapSeconds is how many seconds each chunk (except the first) overlaps with the previous,
+// giving the model context for sentences that cross chunk boundaries.
+const overlapSeconds = 10
+
+// maxTranscribeAttempts is the number of times a single chunk transcription is retried on failure.
+const maxTranscribeAttempts = 3
+
+// maxConcurrentChunks is the maximum number of chunk transcriptions sent to OpenRouter in parallel.
+const maxConcurrentChunks = 10
+
+// mergeChunkResults merges transcription results from multiple overlapping chunks into one.
+// Each chunk i (i > 0) starts overlapSecs before the i*chunkSecs boundary; subtitles
+// that fall within the overlap zone are discarded (already covered by the previous chunk)
+// so only the non-overlapping portion of each chunk contributes to the final result.
 // Speakers with the same name across chunks are unified under one ID.
-func mergeChunkResults(results []*openrouter.TranscribeResult, chunkSecs int) *openrouter.TranscribeResult {
+func mergeChunkResults(results []*openrouter.TranscribeResult, chunkSecs, overlapSecs int) *openrouter.TranscribeResult {
 	speakerNameToID := make(map[string]string)
 	var globalSpeakers []openrouter.SpeakerResult
 
@@ -147,7 +201,12 @@ func mergeChunkResults(results []*openrouter.TranscribeResult, chunkSecs int) *o
 	subtitleIdx := 1
 
 	for chunkIdx, r := range results {
-		offsetSecs := chunkIdx * chunkSecs
+		// actualOffset: global time (seconds) at which this chunk's audio file starts.
+		// chunk 0 starts at 0; chunk i (i>0) starts at i*chunkSecs - overlapSecs.
+		actualOffset := chunkIdx * chunkSecs
+		if chunkIdx > 0 {
+			actualOffset -= overlapSecs
+		}
 
 		localToGlobal := make(map[string]string)
 		for _, sp := range r.Speakers {
@@ -155,6 +214,12 @@ func mergeChunkResults(results []*openrouter.TranscribeResult, chunkSecs int) *o
 		}
 
 		for _, sub := range r.Subtitles {
+			// Discard subtitles in the overlap zone: they duplicate content already
+			// transcribed by the previous chunk. Only the non-overlapping portion
+			// (local start >= overlapSecs) is kept for chunks after the first.
+			if chunkIdx > 0 && parseSecs(sub.StartTime) < float64(overlapSecs) {
+				continue
+			}
 			globalSpeakerID := localToGlobal[sub.SpeakerID]
 			if globalSpeakerID == "" {
 				globalSpeakerID = sub.SpeakerID
@@ -163,8 +228,8 @@ func mergeChunkResults(results []*openrouter.TranscribeResult, chunkSecs int) *o
 				Index:     subtitleIdx,
 				SpeakerID: globalSpeakerID,
 				Text:      sub.Text,
-				StartTime: addOffset(sub.StartTime, offsetSecs),
-				EndTime:   addOffset(sub.EndTime, offsetSecs),
+				StartTime: addOffset(sub.StartTime, actualOffset),
+				EndTime:   addOffset(sub.EndTime, actualOffset),
 			})
 			subtitleIdx++
 		}
@@ -174,6 +239,15 @@ func mergeChunkResults(results []*openrouter.TranscribeResult, chunkSecs int) *o
 		Speakers:  globalSpeakers,
 		Subtitles: globalSubtitles,
 	}
+}
+
+// parseSecs converts a "HH:MM:SS,mmm" timestamp to total seconds.
+func parseSecs(ts string) float64 {
+	var h, m, s, ms int
+	if n, _ := fmt.Sscanf(ts, "%d:%d:%d,%d", &h, &m, &s, &ms); n != 4 {
+		return 0
+	}
+	return float64(h*3600+m*60+s) + float64(ms)/1000.0
 }
 
 // addOffset adds offsetSecs to a timestamp in "HH:MM:SS,mmm" format.
