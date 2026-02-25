@@ -14,7 +14,7 @@ func TestGenerateSRT_Basic(t *testing.T) {
 	}
 	speakersMap := map[string]string{"S1": "Alice", "S2": "Bob"}
 
-	srt := generateSRT(subtitles, speakersMap)
+	srt := generateSRT(subtitles, speakersMap, true)
 
 	if !strings.Contains(srt, "1\n00:00:01,000 --> 00:00:03,000\n[Alice] Hello world") {
 		t.Errorf("unexpected SRT output:\n%s", srt)
@@ -30,14 +30,14 @@ func TestGenerateSRT_FallbackToSpeakerID(t *testing.T) {
 	}
 	speakersMap := map[string]string{} // empty — no name override
 
-	srt := generateSRT(subtitles, speakersMap)
+	srt := generateSRT(subtitles, speakersMap, true)
 	if !strings.Contains(srt, "[S1] Test") {
 		t.Errorf("expected [S1] prefix, got:\n%s", srt)
 	}
 }
 
 func TestGenerateSRT_Empty(t *testing.T) {
-	srt := generateSRT([]model.Subtitle{}, map[string]string{})
+	srt := generateSRT([]model.Subtitle{}, map[string]string{}, false)
 	if srt != "" {
 		t.Errorf("expected empty SRT for empty subtitles, got: %s", srt)
 	}

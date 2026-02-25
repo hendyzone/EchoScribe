@@ -41,8 +41,8 @@ func NewVideoService(
 // Generate synthesizes a video for the given task asynchronously.
 // Reads subtitles from the task, writes a temporary SRT file, calls ffmpeg,
 // and updates task.json to completed or failed.
-func (s *VideoService) Generate(taskID string) {
-	s.logger.Info("video generation started", zap.String("taskId", taskID))
+func (s *VideoService) Generate(taskID string, showSpeaker bool) {
+	s.logger.Info("video generation started", zap.String("taskId", taskID), zap.Bool("showSpeaker", showSpeaker))
 
 	task, err := s.taskSvc.GetTask(taskID)
 	if err != nil {
@@ -58,7 +58,7 @@ func (s *VideoService) Generate(taskID string) {
 
 	// Write SRT subtitle file
 	srtPath := filepath.Join(s.uploadDir, taskID, "subtitles.srt")
-	if err := os.WriteFile(srtPath, []byte(generateSRT(task.Subtitles, speakersMap)), 0644); err != nil {
+	if err := os.WriteFile(srtPath, []byte(generateSRT(task.Subtitles, speakersMap, showSpeaker)), 0644); err != nil {
 		s.logger.Error("video generation: SRT write failed", zap.String("taskId", taskID), zap.Error(err))
 		s.updateFailed(taskID, string(model.ErrVideoGenerationFailed), "无法创建字幕文件: "+err.Error())
 		return
@@ -74,12 +74,23 @@ func (s *VideoService) Generate(taskID string) {
 	audioPath := filepath.Join(s.uploadDir, taskID, "audio.mp3")
 	outputPath := filepath.Join(outputDir, "video.mp4")
 
+	// Use task-specific background if uploaded, otherwise let ffmpeg fall back to lavfi.
+	backgroundPath := ""
+	for _, ext := range []string{"jpg", "jpeg", "png"} {
+		p := filepath.Join(s.uploadDir, taskID, "background."+ext)
+		if _, err := os.Stat(p); err == nil {
+			backgroundPath = p
+			break
+		}
+	}
+
 	s.logger.Info("video generation: calling ffmpeg",
 		zap.String("taskId", taskID),
 		zap.String("output", outputPath),
+		zap.String("background", backgroundPath),
 	)
 
-	if err := s.synthesizer.Synthesize(audioPath, srtPath, outputPath); err != nil {
+	if err := s.synthesizer.Synthesize(audioPath, srtPath, outputPath, backgroundPath); err != nil {
 		s.logger.Error("video generation: ffmpeg failed", zap.String("taskId", taskID), zap.Error(err))
 		s.updateFailed(taskID, string(model.ErrVideoGenerationFailed), "ffmpeg 执行失败: "+err.Error())
 		return
@@ -119,16 +130,22 @@ func (s *VideoService) updateFailed(taskID, code, msg string) {
 }
 
 // generateSRT converts subtitle data to SRT-format string.
-// Each entry: index\nstartTime --> endTime\n[SpeakerName] text\n\n
-func generateSRT(subtitles []model.Subtitle, speakersMap map[string]string) string {
+// When showSpeaker is true each entry is prefixed with "[SpeakerName] ".
+func generateSRT(subtitles []model.Subtitle, speakersMap map[string]string, showSpeaker bool) string {
 	var sb strings.Builder
 	for _, sub := range subtitles {
-		name := speakersMap[sub.SpeakerID]
-		if name == "" {
-			name = sub.SpeakerID
+		var line string
+		if showSpeaker {
+			name := speakersMap[sub.SpeakerID]
+			if name == "" {
+				name = sub.SpeakerID
+			}
+			line = fmt.Sprintf("[%s] %s", name, sub.Text)
+		} else {
+			line = sub.Text
 		}
-		fmt.Fprintf(&sb, "%d\n%s --> %s\n[%s] %s\n\n",
-			sub.Index, sub.StartTime, sub.EndTime, name, sub.Text,
+		fmt.Fprintf(&sb, "%d\n%s --> %s\n%s\n\n",
+			sub.Index, sub.StartTime, sub.EndTime, line,
 		)
 	}
 	return sb.String()

@@ -6,7 +6,7 @@ import SubtitleList from '../components/SubtitleList.vue'
 import SpeakerEditor from '../components/SpeakerEditor.vue'
 import { useSubtitleStore } from '../stores/subtitle.js'
 import { useTaskStore } from '../stores/task.js'
-import { generateVideo } from '../api/tasks.js'
+import { generateVideo, uploadBackground } from '../api/tasks.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,6 +17,16 @@ const taskStore = useTaskStore()
 const audioPlayerRef = ref(null)
 const isGenerating = ref(false)
 const generateError = ref(null)
+const showSpeaker = ref(false)
+const backgroundFile = ref(null)
+const backgroundPreview = ref(null)
+
+function onBackgroundChange(e) {
+  const file = e.target.files[0]
+  if (!file) return
+  backgroundFile.value = file
+  backgroundPreview.value = URL.createObjectURL(file)
+}
 
 onMounted(() => {
   subtitleStore.loadSubtitles(taskId)
@@ -31,7 +41,10 @@ async function triggerGenerate() {
   isGenerating.value = true
   generateError.value = null
   try {
-    await generateVideo(taskId)
+    if (backgroundFile.value) {
+      await uploadBackground(taskId, backgroundFile.value)
+    }
+    await generateVideo(taskId, showSpeaker.value)
     // Restart polling to track generating → completed/failed
     taskStore.startPolling(taskId)
   } catch (err) {
@@ -97,6 +110,20 @@ watch(
           <!-- Generate actions -->
           <div class="bg-white rounded-xl shadow-sm p-4 space-y-3">
             <h2 class="text-sm font-semibold text-gray-500 uppercase tracking-wide">生成视频</h2>
+            <!-- Background image upload -->
+            <div>
+              <label class="block text-sm text-gray-600 mb-1">背景图片（可选，JPG / PNG）</label>
+              <label class="flex items-center justify-center w-full h-24 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-blue-400 transition-colors overflow-hidden">
+                <img v-if="backgroundPreview" :src="backgroundPreview" class="h-full w-full object-cover" />
+                <span v-else class="text-sm text-gray-400">点击上传背景图</span>
+                <input type="file" accept="image/jpeg,image/png" class="hidden" @change="onBackgroundChange" :disabled="isGenerating" />
+              </label>
+            </div>
+            <!-- Show speaker option -->
+            <label class="flex items-center gap-2 text-sm text-gray-600 cursor-pointer select-none">
+              <input type="checkbox" v-model="showSpeaker" class="rounded" />
+              在字幕中显示说话人
+            </label>
             <div v-if="generateError" class="text-sm text-red-600 bg-red-50 rounded p-2">
               {{ generateError }}
             </div>

@@ -13,7 +13,7 @@ import (
 // SetupRouter creates and configures the Gin engine with middleware and routes.
 // Middleware registration order: Recovery → Logger → CORS (Recovery must be outermost).
 // maxUploadSize is the maximum allowed file size in bytes (0 = no limit).
-func SetupRouter(logger *zap.Logger, taskSvc *service.TaskService, maxUploadSize int64) *gin.Engine {
+func SetupRouter(logger *zap.Logger, taskSvc *service.TaskService, maxUploadSize int64, uploadDir string) *gin.Engine {
 	r := gin.New()
 	r.MaxMultipartMemory = 8 << 20 // 8 MB in memory; remainder spills to disk
 
@@ -27,7 +27,7 @@ func SetupRouter(logger *zap.Logger, taskSvc *service.TaskService, maxUploadSize
 	})
 
 	// API route group
-	taskHandler := NewTaskHandler(taskSvc, maxUploadSize)
+	taskHandler := NewTaskHandler(taskSvc, maxUploadSize, uploadDir)
 	api := r.Group("/api")
 	{
 		tasks := api.Group("/tasks")
@@ -39,6 +39,7 @@ func SetupRouter(logger *zap.Logger, taskSvc *service.TaskService, maxUploadSize
 		tasks.POST("/:taskId/generate", taskHandler.GenerateVideo)
 		tasks.POST("/:taskId/retry", taskHandler.RetryTask)
 		tasks.GET("/:taskId/download", taskHandler.DownloadVideo)
+		tasks.POST("/:taskId/background", taskHandler.UploadBackground)
 	}
 
 	return r

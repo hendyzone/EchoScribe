@@ -15,7 +15,7 @@ import (
 func setupTestRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	logger, _ := zap.NewDevelopment()
-	return SetupRouter(logger, nil, 0)
+	return SetupRouter(logger, nil, 0, "")
 }
 
 func TestHealthEndpoint(t *testing.T) {
@@ -58,7 +58,7 @@ func TestCORSPreflightRequest(t *testing.T) {
 func TestRecoveryMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logger, _ := zap.NewDevelopment()
-	r := SetupRouter(logger, nil, 0)
+	r := SetupRouter(logger, nil, 0, "")
 	r.GET("/test-panic", func(c *gin.Context) { panic("test panic") })
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest(http.MethodGet, "/test-panic", nil)
@@ -79,7 +79,7 @@ func TestLoggerMiddleware(t *testing.T) {
 	core, logs := observer.New(zapcore.InfoLevel)
 	logger := zap.New(core)
 
-	r := SetupRouter(logger, nil, 0)
+	r := SetupRouter(logger, nil, 0, "")
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest(http.MethodGet, "/health", nil)
 	r.ServeHTTP(w, req)

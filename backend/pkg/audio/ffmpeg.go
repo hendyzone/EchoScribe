@@ -4,36 +4,41 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 )
 
+// ChunkSeconds is the default max duration per transcription chunk.
+const ChunkSeconds = 300 // 5 minutes
+
 // VideoSynthesizer wraps ffmpeg for MP3 + background image + SRT → MP4 synthesis.
 type VideoSynthesizer struct {
-	ffmpegPath     string
-	backgroundPath string
+	ffmpegPath string
 }
 
 // New creates a VideoSynthesizer.
-// ffmpegPath: path to ffmpeg binary (e.g. "/usr/bin/ffmpeg" or cfg.FFmpegPath).
-// backgroundPath: path to background.jpg (hardcoded to ./assets/background.jpg per architecture).
-func New(ffmpegPath, backgroundPath string) *VideoSynthesizer {
-	return &VideoSynthesizer{
-		ffmpegPath:     ffmpegPath,
-		backgroundPath: backgroundPath,
-	}
+func New(ffmpegPath string) *VideoSynthesizer {
+	return &VideoSynthesizer{ffmpegPath: ffmpegPath}
 }
 
 // Synthesize creates an MP4 from audio + background image + SRT subtitles.
-// Runs: ffmpeg -loop 1 -i background.jpg -i audio.mp3 -vf subtitles=... -c:v libx264 -c:a aac -shortest -y output.mp4
-func (v *VideoSynthesizer) Synthesize(audioPath, srtPath, outputPath string) error {
-	if _, err := os.Stat(v.backgroundPath); os.IsNotExist(err) {
-		return fmt.Errorf("background image not found: %s", v.backgroundPath)
+// If backgroundPath is empty or the file does not exist, a solid black 1280x720
+// background is generated via lavfi.
+func (v *VideoSynthesizer) Synthesize(audioPath, srtPath, outputPath, backgroundPath string) error {
+	var args []string
+	if backgroundPath != "" {
+		if _, err := os.Stat(backgroundPath); err == nil {
+			args = []string{"-loop", "1", "-i", backgroundPath}
+		}
+	}
+	if args == nil {
+		// Fallback: generate solid black background
+		args = []string{"-f", "lavfi", "-i", "color=c=black:s=1280x720:r=25"}
 	}
 
-	cmd := exec.Command(
-		v.ffmpegPath,
-		"-loop", "1",
-		"-i", v.backgroundPath,
+	args = append(args,
 		"-i", audioPath,
 		"-vf", fmt.Sprintf("subtitles=%s", escapeSRTPath(srtPath)),
 		"-c:v", "libx264",
@@ -43,11 +48,40 @@ func (v *VideoSynthesizer) Synthesize(audioPath, srtPath, outputPath string) err
 		"-y",
 		outputPath,
 	)
+
+	cmd := exec.Command(v.ffmpegPath, args...)
 	combined, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("ffmpeg exit error: %w\noutput: %s", err, string(combined))
 	}
 	return nil
+}
+
+// Split divides inputPath into sequential chunks of at most chunkSeconds each.
+// Chunks are written to chunksDir as chunk_000.mp3, chunk_001.mp3, etc.
+// Returns ordered list of chunk file paths.
+func (v *VideoSynthesizer) Split(inputPath, chunksDir string, chunkSeconds int) ([]string, error) {
+	if err := os.MkdirAll(chunksDir, 0755); err != nil {
+		return nil, fmt.Errorf("create chunks dir: %w", err)
+	}
+	pattern := filepath.Join(chunksDir, "chunk_%03d.mp3")
+	cmd := exec.Command(v.ffmpegPath,
+		"-i", inputPath,
+		"-f", "segment",
+		"-segment_time", strconv.Itoa(chunkSeconds),
+		"-c", "copy",
+		"-y",
+		pattern,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("ffmpeg split: %w\noutput: %s", err, string(out))
+	}
+	matches, err := filepath.Glob(filepath.Join(chunksDir, "chunk_*.mp3"))
+	if err != nil {
+		return nil, fmt.Errorf("glob chunks: %w", err)
+	}
+	sort.Strings(matches)
+	return matches, nil
 }
 
 // escapeSRTPath escapes a file path for the ffmpeg subtitles filter.

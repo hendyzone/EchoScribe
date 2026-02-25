@@ -31,9 +31,10 @@ func setupRouterWithStore(t *testing.T) (*gin.Engine, *storage.TaskStore, *servi
 	gin.SetMode(gin.TestMode)
 	logger, _ := zap.NewDevelopment()
 	dir := t.TempDir()
-	store, _ := storage.New(filepath.Join(dir, "uploads"), filepath.Join(dir, "outputs"))
+	uploadDir := filepath.Join(dir, "uploads")
+	store, _ := storage.New(uploadDir, filepath.Join(dir, "outputs"))
 	taskSvc := service.NewTaskService(store, logger)
-	return SetupRouter(logger, taskSvc, 0), store, taskSvc
+	return SetupRouter(logger, taskSvc, 0, uploadDir), store, taskSvc
 }
 
 func setupRouterWithMaxSize(t *testing.T, maxBytes int64) *gin.Engine {
@@ -41,9 +42,10 @@ func setupRouterWithMaxSize(t *testing.T, maxBytes int64) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	logger, _ := zap.NewDevelopment()
 	dir := t.TempDir()
-	store, _ := storage.New(filepath.Join(dir, "uploads"), filepath.Join(dir, "outputs"))
+	uploadDir := filepath.Join(dir, "uploads")
+	store, _ := storage.New(uploadDir, filepath.Join(dir, "outputs"))
 	taskSvc := service.NewTaskService(store, logger)
-	return SetupRouter(logger, taskSvc, maxBytes)
+	return SetupRouter(logger, taskSvc, maxBytes, uploadDir)
 }
 
 func multipartMP3(t *testing.T, content []byte, filename string) (*bytes.Buffer, string) {

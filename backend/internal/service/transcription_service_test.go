@@ -24,6 +24,13 @@ func (m *mockTranscriber) Transcribe(_ string) (*openrouter.TranscribeResult, er
 	return m.result, m.err
 }
 
+// mockSplitter implements Splitter by returning the input path as a single chunk.
+type mockSplitter struct{}
+
+func (m *mockSplitter) Split(inputPath, _ string, _ int) ([]string, error) {
+	return []string{inputPath}, nil
+}
+
 // setupTranscriptionTest constructs a TranscriptionService backed by an in-memory/tmp TaskStore.
 func setupTranscriptionTest(t *testing.T, client Transcriber) (*TranscriptionService, *TaskService, string) {
 	t.Helper()
@@ -36,7 +43,7 @@ func setupTranscriptionTest(t *testing.T, client Transcriber) (*TranscriptionSer
 	}
 	logger := zap.NewNop()
 	taskSvc := NewTaskService(store, logger)
-	svc := NewTranscriptionService(client, taskSvc, uploadDir, logger)
+	svc := NewTranscriptionService(client, &mockSplitter{}, taskSvc, uploadDir, logger)
 	return svc, taskSvc, uploadDir
 }
 

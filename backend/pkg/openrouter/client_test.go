@@ -11,7 +11,7 @@ import (
 
 // newTestClient creates a Client with its base URL overridden to the given test server URL.
 func newTestClient(apiKey, baseURL string, timeoutSeconds int) *Client {
-	c := New(apiKey, timeoutSeconds)
+	c := New(apiKey, timeoutSeconds, "", nil)
 	c.httpClient.SetBaseURL(baseURL)
 	return c
 }

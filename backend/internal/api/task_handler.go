@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,11 +16,12 @@ import (
 type TaskHandler struct {
 	taskSvc       *service.TaskService
 	maxUploadSize int64 // bytes; 0 means no limit
+	uploadDir     string
 }
 
 // NewTaskHandler creates a TaskHandler.
-func NewTaskHandler(taskSvc *service.TaskService, maxUploadSize int64) *TaskHandler {
-	return &TaskHandler{taskSvc: taskSvc, maxUploadSize: maxUploadSize}
+func NewTaskHandler(taskSvc *service.TaskService, maxUploadSize int64, uploadDir string) *TaskHandler {
+	return &TaskHandler{taskSvc: taskSvc, maxUploadSize: maxUploadSize, uploadDir: uploadDir}
 }
 
 // CreateTask handles POST /api/tasks (multipart/form-data with audio file).
@@ -142,6 +144,7 @@ func (h *TaskHandler) ServeAudio(c *gin.Context) {
 
 // GenerateVideo handles POST /api/tasks/:taskId/generate.
 // Sets task status to generating and starts async video synthesis.
+// Optional JSON body: {"showSpeaker": true}
 func (h *TaskHandler) GenerateVideo(c *gin.Context) {
 	taskID := c.Param("taskId")
 	task, err := h.taskSvc.GetTask(taskID)
@@ -153,7 +156,11 @@ func (h *TaskHandler) GenerateVideo(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, "INVALID_STATE", "任务尚未转录完成，无法生成视频", false)
 		return
 	}
-	if err := h.taskSvc.StartGeneration(taskID); err != nil {
+	var body struct {
+		ShowSpeaker bool `json:"showSpeaker"`
+	}
+	_ = c.ShouldBindJSON(&body) // optional body; ignore parse error
+	if err := h.taskSvc.StartGeneration(taskID, body.ShowSpeaker); err != nil {
 		respondError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "启动视频生成失败: "+err.Error(), false)
 		return
 	}
@@ -194,4 +201,39 @@ func (h *TaskHandler) DownloadVideo(c *gin.Context) {
 		return
 	}
 	c.FileAttachment(task.OutputFile, "echoscribe-video.mp4")
+}
+
+// UploadBackground handles POST /api/tasks/:taskId/background.
+// Accepts a single image file (jpg/jpeg/png) and saves it as background.{ext} in the task upload dir.
+func (h *TaskHandler) UploadBackground(c *gin.Context) {
+	taskID := c.Param("taskId")
+	if _, err := h.taskSvc.GetTask(taskID); err != nil {
+		respondError(c, http.StatusNotFound, "TASK_NOT_FOUND", "任务不存在", false)
+		return
+	}
+
+	fileHeader, err := c.FormFile("background")
+	if err != nil {
+		respondError(c, http.StatusBadRequest, "INVALID_REQUEST", "请上传图片文件（字段名：background）", false)
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	if ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
+		respondError(c, http.StatusBadRequest, "INVALID_FORMAT", "仅支持 JPG / PNG 格式图片", false)
+		return
+	}
+
+	// Remove any previous background files before saving the new one
+	for _, old := range []string{"background.jpg", "background.jpeg", "background.png"} {
+		os.Remove(filepath.Join(h.uploadDir, taskID, old)) //nolint:errcheck
+	}
+
+	dest := filepath.Join(h.uploadDir, taskID, "background"+ext)
+	if err := c.SaveUploadedFile(fileHeader, dest); err != nil {
+		respondError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "保存背景图失败: "+err.Error(), false)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"backgroundFile": "background" + ext}})
 }

@@ -8,22 +8,32 @@ import (
 	"time"
 
 	"github.com/go-resty/resty/v2"
+	"go.uber.org/zap"
 )
 
 // Client wraps the OpenRouter API for Gemini audio transcription.
 type Client struct {
 	httpClient *resty.Client
 	apiKey     string
+	logger     *zap.Logger
 }
 
-// New creates an OpenRouter client with the given API key and timeout.
-func New(apiKey string, timeoutSeconds int) *Client {
+// New creates an OpenRouter client with the given API key, timeout, and optional proxy URL.
+// proxyURL format: "http://host:port" or "socks5://host:port". Empty string disables proxy.
+// logger may be nil, in which case a no-op logger is used.
+func New(apiKey string, timeoutSeconds int, proxyURL string, logger *zap.Logger) *Client {
+	if logger == nil {
+		logger = zap.NewNop()
+	}
 	rc := resty.New().
 		SetBaseURL("https://openrouter.ai/api/v1").
 		SetTimeout(time.Duration(timeoutSeconds)*time.Second).
 		SetHeader("Authorization", "Bearer "+apiKey).
 		SetHeader("Content-Type", "application/json")
-	return &Client{httpClient: rc, apiKey: apiKey}
+	if proxyURL != "" {
+		rc.SetProxy(proxyURL)
+	}
+	return &Client{httpClient: rc, apiKey: apiKey, logger: logger}
 }
 
 // TranscribeResult holds the parsed transcription output.
@@ -48,11 +58,15 @@ type SubtitleResult struct {
 const transcriptionPrompt = `Please transcribe this audio file with the following requirements:
 1. Identify and label different speakers as S1, S2, S3, etc.
 2. Include accurate timestamps for each subtitle segment
-3. Return the result as a JSON object with this exact structure:
+3. For each subtitle segment, the "text" field must contain BOTH the original transcription and its Chinese translation, formatted exactly as:
+   (original text)\nChinese translation
+   For example, if the original is Japanese "こんにちは", the text field should be: "(こんにちは)\n你好"
+   If the audio is already in Chinese, still use the same format: "(原文)\n原文"
+4. Return the result as a JSON object with this exact structure:
 {
   "speakers": [{"id": "S1", "name": "说话人1"}, {"id": "S2", "name": "说话人2"}],
   "subtitles": [
-    {"index": 1, "speakerId": "S1", "text": "...", "startTime": "00:00:01,000", "endTime": "00:00:03,500"},
+    {"index": 1, "speakerId": "S1", "text": "(original text)\nChinese translation", "startTime": "00:00:01,000", "endTime": "00:00:03,500"},
     ...
   ]
 }
@@ -67,7 +81,7 @@ func (c *Client) Transcribe(audioPath string) (*TranscribeResult, error) {
 	encoded := base64.StdEncoding.EncodeToString(audioData)
 
 	reqBody := map[string]interface{}{
-		"model": "google/gemini-2.5-pro-preview",
+		"model": "google/gemini-3.1-pro-preview",
 		"messages": []map[string]interface{}{
 			{
 				"role": "user",
@@ -84,21 +98,35 @@ func (c *Client) Transcribe(audioPath string) (*TranscribeResult, error) {
 		},
 	}
 
+	c.logger.Info("发送请求到 OpenRouter",
+		zap.String("model", "google/gemini-3.1-pro-preview"),
+		zap.Int("audioBytes", len(audioData)),
+	)
+	start := time.Now()
+
 	resp, err := c.httpClient.R().
 		SetBody(reqBody).
 		Post("/chat/completions")
 
 	if err != nil {
+		c.logger.Error("OpenRouter 请求失败", zap.Duration("elapsed", time.Since(start)), zap.Error(err))
 		return nil, fmt.Errorf("%w: TRANSCRIPTION_TIMEOUT", ErrTranscriptionTimeout)
 	}
+
+	c.logger.Info("OpenRouter 响应",
+		zap.Int("status", resp.StatusCode()),
+		zap.Duration("elapsed", time.Since(start)),
+		zap.String("body", string(resp.Body())),
+	)
+
 	if resp.StatusCode() == 429 {
 		return nil, fmt.Errorf("%w: rate limited", ErrTranscriptionFailed)
 	}
 	if resp.StatusCode() >= 500 {
-		return nil, fmt.Errorf("%w: server error %d", ErrTranscriptionFailed, resp.StatusCode())
+		return nil, fmt.Errorf("%w: server error %d: %s", ErrTranscriptionFailed, resp.StatusCode(), resp.Body())
 	}
 	if resp.StatusCode() >= 400 {
-		return nil, fmt.Errorf("%w: client error %d", ErrTranscriptionFailed, resp.StatusCode())
+		return nil, fmt.Errorf("%w: client error %d: %s", ErrTranscriptionFailed, resp.StatusCode(), resp.Body())
 	}
 
 	var apiResp struct {

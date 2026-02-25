@@ -92,7 +92,7 @@ func (s *TaskService) processAsync(taskID string) {
 }
 
 // StartGeneration sets task status to generating and starts async video synthesis.
-func (s *TaskService) StartGeneration(taskID string) error {
+func (s *TaskService) StartGeneration(taskID string, showSpeaker bool) error {
 	task, err := s.store.GetByID(taskID)
 	if err != nil {
 		return fmt.Errorf("get task: %w", err)
@@ -101,14 +101,14 @@ func (s *TaskService) StartGeneration(taskID string) error {
 	if err := s.store.Save(task); err != nil {
 		return fmt.Errorf("save task: %w", err)
 	}
-	go s.generateAsync(taskID)
+	go s.generateAsync(taskID, showSpeaker)
 	return nil
 }
 
 // generateAsync calls the video service asynchronously.
-func (s *TaskService) generateAsync(taskID string) {
+func (s *TaskService) generateAsync(taskID string, showSpeaker bool) {
 	if s.videoSvc != nil {
-		s.videoSvc.Generate(taskID)
+		s.videoSvc.Generate(taskID, showSpeaker)
 	} else {
 		s.logger.Info("video generation started (stub — no video service configured)", zap.String("taskId", taskID))
 	}

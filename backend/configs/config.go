@@ -12,6 +12,7 @@ type Config struct {
 	OutputDir            string `mapstructure:"OUTPUT_DIR"`
 	MaxUploadSize        string `mapstructure:"MAX_UPLOAD_SIZE"`
 	FFmpegPath           string `mapstructure:"FFMPEG_PATH"`
+	OpenRouterProxy      string `mapstructure:"OPENROUTER_PROXY"`
 	APITimeoutSeconds    int    `mapstructure:"API_TIMEOUT_SECONDS"`
 	CleanupIntervalHours int    `mapstructure:"CLEANUP_INTERVAL_HOURS"`
 	FileRetentionHours   int    `mapstructure:"FILE_RETENTION_HOURS"`
@@ -28,7 +29,7 @@ func Load() (*Config, error) {
 	viper.SetDefault("UPLOAD_DIR", "./data/uploads")
 	viper.SetDefault("OUTPUT_DIR", "./data/outputs")
 	viper.SetDefault("MAX_UPLOAD_SIZE", "500MB")
-	viper.SetDefault("FFMPEG_PATH", "/usr/bin/ffmpeg")
+	viper.SetDefault("FFMPEG_PATH", "ffmpeg")
 	viper.SetDefault("API_TIMEOUT_SECONDS", 300)
 	viper.SetDefault("CLEANUP_INTERVAL_HOURS", 1)
 	viper.SetDefault("FILE_RETENTION_HOURS", 24)

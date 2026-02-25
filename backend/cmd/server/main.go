@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"log"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -57,18 +56,19 @@ func main() {
 
 	taskSvc := service.NewTaskService(store, logger)
 
+	// Wire ffmpeg synthesizer (used by both transcription splitter and video service)
+	synth := audio.New(cfg.FFmpegPath)
+
 	// Wire transcription service (only if API key is configured)
 	if cfg.OpenRouterAPIKey != "" {
-		orClient := openrouter.New(cfg.OpenRouterAPIKey, cfg.APITimeoutSeconds)
-		transcriptionSvc := service.NewTranscriptionService(orClient, taskSvc, cfg.UploadDir, logger)
+		orClient := openrouter.New(cfg.OpenRouterAPIKey, cfg.APITimeoutSeconds, cfg.OpenRouterProxy, logger)
+		transcriptionSvc := service.NewTranscriptionService(orClient, synth, taskSvc, cfg.UploadDir, logger)
 		taskSvc.SetTranscriptionService(transcriptionSvc)
 	} else {
 		logger.Warn("OPENROUTER_API_KEY 未配置，转录功能不可用")
 	}
 
 	// Wire video synthesis service
-	backgroundPath := filepath.Join(".", "assets", "background.jpg")
-	synth := audio.New(cfg.FFmpegPath, backgroundPath)
 	videoSvc := service.NewVideoService(taskSvc, synth, cfg.UploadDir, cfg.OutputDir, logger)
 	taskSvc.SetVideoService(videoSvc)
 
@@ -77,7 +77,7 @@ func main() {
 	cleaner.Start()
 	defer cleaner.Stop()
 
-	router := api.SetupRouter(logger, taskSvc, parseSize(cfg.MaxUploadSize))
+	router := api.SetupRouter(logger, taskSvc, parseSize(cfg.MaxUploadSize), cfg.UploadDir)
 
 	addr := fmt.Sprintf(":%s", cfg.ServerPort)
 	logger.Info("服务启动", zap.String("port", cfg.ServerPort))

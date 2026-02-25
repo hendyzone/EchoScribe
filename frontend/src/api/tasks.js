@@ -54,11 +54,25 @@ export function updateSpeakers(taskId, speakers) {
 }
 
 /**
+ * Upload a background image for video generation.
+ * @param {string} taskId
+ * @param {File} file - JPG or PNG image file
+ */
+export function uploadBackground(taskId, file) {
+  const form = new FormData()
+  form.append('background', file)
+  return apiClient.post(`/api/tasks/${taskId}/background`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+}
+
+/**
  * Trigger video generation for a task.
  * @param {string} taskId
+ * @param {boolean} showSpeaker - whether to prefix subtitles with speaker name
  */
-export function generateVideo(taskId) {
-  return apiClient.post(`/api/tasks/${taskId}/generate`)
+export function generateVideo(taskId, showSpeaker = false) {
+  return apiClient.post(`/api/tasks/${taskId}/generate`, { showSpeaker })
 }
 
 /**
